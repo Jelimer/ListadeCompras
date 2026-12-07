@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useDeferredValue, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useDeferredValue, useCallback, useRef, useEffect, Suspense } from 'react';
 import {
   Package,
   Hash,
@@ -32,8 +32,10 @@ import {
   TrendingDown,
   History,
   SlidersHorizontal,
+  ArrowUpDown,
+  Navigation,
 } from 'lucide-react';
-import { ShoppingItem } from '../types';
+import { ShoppingItem, ListSortOrder, RouteOrigin } from '../types';
 import { getCategoryIcon } from '../utils/categoryIcons';
 import { isPendingLocationName, normalizeLocKey } from '../utils/locations';
 import { computePriceTrend } from '../utils/priceInsights';
@@ -42,10 +44,27 @@ import {
   saveStoredHideEmptyStores,
   loadStoredSuperMode,
   saveStoredSuperMode,
+  loadStoredListSortOrder,
+  saveStoredListSortOrder,
+  loadStoredCoordinates,
+  saveStoreCoordinate,
+  normalizeStoreKey,
   formatSkuCode,
   getNextSequentialSku,
 } from '../utils/storage';
 import { formatMoney, formatNumber, parseLocaleNumber } from '../utils/formatters';
+import {
+  getTodayFullDate,
+  getTodayDayMonth,
+  getTomorrowFullDate,
+  isItemScheduledForToday,
+  isItemScheduledForTomorrow,
+  formatShortDayMonth,
+} from '../utils/plannedDates';
+
+const TodayRouteSidePanel = React.lazy(() =>
+  import('./TodayRouteSidePanel').then((m) => ({ default: m.TodayRouteSidePanel }))
+);
 
 export { isPendingLocationName };
 
@@ -74,6 +93,8 @@ interface ListViewProps {
   totalSpent?: number;
   onOpenReplenish?: () => void;
   onOpenPriceHistory?: (item: ShoppingItem) => void;
+  origin?: RouteOrigin;
+  onEditStoreLocation?: (storeName: string) => void;
 }
 
 const PENDING_SECTION_COLLAPSE_KEY = '__pending_unassigned_section__';
@@ -89,6 +110,366 @@ export interface CatalogProductSuggestion {
   unitPrice: number;
   completed: boolean;
   quantity?: number;
+}
+
+interface DateOptionItem {
+  value: string;
+  label: string;
+}
+
+function buildQuickPurchaseDateOptions(): DateOptionItem[] {
+  const now = new Date();
+  const options: DateOptionItem[] = [];
+  for (let offset = 0; offset <= 8; offset++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const fullVal = `${dd}/${mm}/${yyyy}`;
+    const shortDM = `${dd}/${mm}`;
+    if (offset === 0) {
+      options.push({ value: fullVal, label: `HOY (${shortDM})` });
+    } else if (offset === 1) {
+      options.push({ value: fullVal, label: `Mañana (${shortDM})` });
+    } else {
+      options.push({ value: fullVal, label: shortDM });
+    }
+  }
+  return options;
+}
+
+interface ProductPurchaseDateSelectProps {
+  item: ShoppingItem;
+  onChangeDate: (newDate: string) => void;
+  compact?: boolean;
+}
+
+const ProductPurchaseDateSelect: React.FC<ProductPurchaseDateSelectProps> = React.memo(({
+  item,
+  onChangeDate,
+  compact = false,
+}) => {
+  const dateInputRef = useRef<HTMLInputElement>(null);
+  const baseOptions = useMemo(() => buildQuickPurchaseDateOptions(), []);
+  const todayFull = getTodayFullDate();
+  const todayDM = getTodayDayMonth();
+
+  const rawCurrent = (item.plannedDate || '').trim();
+  const isTodaySelected = isItemScheduledForToday(item);
+  const normalizedValue = isTodaySelected ? todayFull : rawCurrent;
+
+  const hasCustomValue =
+    Boolean(normalizedValue) && !baseOptions.some((o) => o.value === normalizedValue);
+
+  const handleSelectChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const val = e.target.value;
+    if (val === '__custom__') {
+      if (dateInputRef.current) {
+        if (typeof dateInputRef.current.showPicker === 'function') {
+          try {
+            dateInputRef.current.showPicker();
+            return;
+          } catch {
+            // Fallback
+          }
+        }
+        dateInputRef.current.focus();
+        dateInputRef.current.click();
+      }
+      return;
+    }
+    onChangeDate(val);
+  };
+
+  const handleNativeDatePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const iso = e.target.value;
+    if (!iso) return;
+    const parts = iso.split('-');
+    if (parts.length === 3) {
+      const formatted = `${parts[2]}/${parts[1]}/${parts[0]}`;
+      onChangeDate(formatted);
+    }
+  };
+
+  return (
+    <div
+      className={`product-date-select-wrap ${compact ? 'is-compact' : ''} ${
+        isTodaySelected ? 'is-today' : normalizedValue ? 'has-date' : 'no-date'
+      }`}
+      onClick={(e) => e.stopPropagation()}
+      title={
+        isTodaySelected
+          ? `Programado para comprar HOY (${todayDM}) — Visible en el mapa de hoy a la derecha`
+          : normalizedValue
+          ? `Fecha de compra programada: ${formatShortDayMonth(normalizedValue)}`
+          : 'Seleccionar fecha de compra (HOY o Día/Mes)'
+      }
+    >
+      <Calendar size={compact ? 11 : 12} className="product-date-select-icon" aria-hidden="true" />
+      <select
+        className="product-date-select tabular-nums"
+        aria-label={`Fecha de compra para ${item.name}`}
+        value={normalizedValue}
+        onChange={handleSelectChange}
+      >
+        <option value="">Sin fecha</option>
+        {baseOptions.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+        {hasCustomValue && (
+          <option value={normalizedValue}>{formatShortDayMonth(normalizedValue)}</option>
+        )}
+        <option value="__custom__">Elegir fecha...</option>
+      </select>
+      <input
+        ref={dateInputRef}
+        type="date"
+        className="product-date-hidden-picker"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={handleNativeDatePicked}
+      />
+    </div>
+  );
+});
+ProductPurchaseDateSelect.displayName = 'ProductPurchaseDateSelect';
+
+interface ProductStoreSelectProps {
+  item: ShoppingItem;
+  stores: string[];
+  onChangeStore: (newStore: string) => void;
+  compact?: boolean;
+}
+
+const ProductStoreSelect: React.FC<ProductStoreSelectProps> = React.memo(({
+  item,
+  stores,
+  onChangeStore,
+  compact = false,
+}) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const currentStore = (item.location && item.location.trim()) || 'General';
+
+  const filteredStores = useMemo(() => {
+    const q = normalizeLocKey(filterText);
+    const allCandidates = Array.from(new Set([...stores, 'Por averiguar']));
+    if (!q) return allCandidates;
+
+    return allCandidates
+      .filter((s) => normalizeLocKey(s).includes(q))
+      .sort((a, b) => {
+        const na = normalizeLocKey(a);
+        const nb = normalizeLocKey(b);
+        const sa = na.startsWith(q);
+        const sb = nb.startsWith(q);
+        if (sa && !sb) return -1;
+        if (!sa && sb) return 1;
+        return na.localeCompare(nb, 'es');
+      });
+  }, [stores, filterText]);
+
+  const trimmedQuery = filterText.trim();
+  const exactMatchExists = useMemo(() => {
+    if (!trimmedQuery) return true;
+    const normQ = normalizeLocKey(trimmedQuery);
+    return (
+      stores.some((s) => normalizeLocKey(s) === normQ) ||
+      normQ === normalizeLocKey('Por averiguar')
+    );
+  }, [stores, trimmedQuery]);
+
+  const handleOpenToggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isOpen) {
+      setIsOpen(false);
+      setFilterText('');
+    } else {
+      setIsOpen(true);
+      setFilterText('');
+      setHighlightIdx(0);
+      setTimeout(() => {
+        inputRef.current?.focus();
+      }, 20);
+    }
+  };
+
+  const handlePickStore = (targetStore: string) => {
+    const clean = targetStore.trim();
+    setIsOpen(false);
+    setFilterText('');
+    if (clean && normalizeLocKey(clean) !== normalizeLocKey(currentStore)) {
+      onChangeStore(clean);
+    }
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`product-store-select-wrap ${compact ? 'is-compact' : ''} ${
+        isOpen ? 'is-open' : ''
+      }`}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={(e) => {
+        if (wrapRef.current && !wrapRef.current.contains(e.relatedTarget as Node)) {
+          setIsOpen(false);
+          setFilterText('');
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="product-store-select-btn"
+        onClick={handleOpenToggle}
+        title={`Cambiar lugar de "${item.name}" (actual: ${currentStore})`}
+        aria-label={`Cambiar lugar de ${item.name}`}
+        aria-expanded={isOpen}
+      >
+        <MapPin size={compact ? 11 : 12} className="product-store-select-icon" aria-hidden="true" />
+        <span className="product-store-select-label">{currentStore}</span>
+        <ChevronDown size={compact ? 11 : 12} className="product-store-select-caret" aria-hidden="true" />
+      </button>
+
+      {isOpen && (
+        <div className="product-store-popover" role="dialog" aria-label="Cambiar comercio">
+          <div className="product-store-search-box">
+            <Search size={12} className="product-store-search-icon" aria-hidden="true" />
+            <input
+              ref={inputRef}
+              type="text"
+              className="product-store-search-input"
+              placeholder="Buscar o nuevo local..."
+              value={filterText}
+              onChange={(e) => {
+                setFilterText(e.target.value);
+                setHighlightIdx(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setIsOpen(false);
+                  setFilterText('');
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  const maxLen = filteredStores.length + (!exactMatchExists ? 1 : 0);
+                  if (maxLen > 0) setHighlightIdx((prev) => (prev + 1) % maxLen);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  const maxLen = filteredStores.length + (!exactMatchExists ? 1 : 0);
+                  if (maxLen > 0) setHighlightIdx((prev) => (prev <= 0 ? maxLen - 1 : prev - 1));
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (filteredStores.length > 0 && highlightIdx < filteredStores.length) {
+                    handlePickStore(filteredStores[highlightIdx]);
+                  } else if (trimmedQuery) {
+                    handlePickStore(trimmedQuery);
+                  }
+                }
+              }}
+            />
+          </div>
+
+          <div className="product-store-options-list" role="listbox">
+            {filteredStores.map((st, idx) => {
+              const isCurrent = normalizeLocKey(st) === normalizeLocKey(currentStore);
+              const isHighlighted = highlightIdx === idx;
+              return (
+                <button
+                  key={st}
+                  type="button"
+                  role="option"
+                  aria-selected={isCurrent}
+                  className={`product-store-option ${isCurrent ? 'is-current' : ''} ${
+                    isHighlighted ? 'is-highlighted' : ''
+                  }`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handlePickStore(st);
+                  }}
+                >
+                  <MapPin size={12} className="opt-pin" aria-hidden="true" />
+                  <span className="opt-name">{st}</span>
+                  {isCurrent && <Check size={12} className="opt-check" aria-hidden="true" />}
+                </button>
+              );
+            })}
+
+            {!exactMatchExists && trimmedQuery && (
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                className={`product-store-option is-create-new ${
+                  highlightIdx === filteredStores.length ? 'is-highlighted' : ''
+                }`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handlePickStore(trimmedQuery);
+                }}
+              >
+                <Plus size={12} className="opt-pin" aria-hidden="true" />
+                <span className="opt-name">Enviar a &ldquo;{trimmedQuery}&rdquo;</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+ProductStoreSelect.displayName = 'ProductStoreSelect';
+
+function getSavedAddressForStore(locName: string): string {
+  const clean = (locName || '').trim();
+  if (!clean || isPendingLocationName(clean) || clean.toLowerCase() === 'general') {
+    return '';
+  }
+  const coordsMap = loadStoredCoordinates();
+  const key = normalizeStoreKey(clean);
+  const entry = coordsMap[key] || coordsMap[clean.toLowerCase()];
+  return entry?.address || '';
+}
+
+function getEffectiveItemActivityTime(item: ShoppingItem): number {
+  return Math.max(Number(item.timestamp || 0), Number(item.updatedAt || 0));
+}
+
+function compareItemsByLoadDateDesc(a: ShoppingItem, b: ShoppingItem): number {
+  const todayA = !a.completed && isItemScheduledForToday(a);
+  const todayB = !b.completed && isItemScheduledForToday(b);
+
+  const actA = getEffectiveItemActivityTime(a);
+  const actB = getEffectiveItemActivityTime(b);
+
+  if (todayA !== todayB) {
+    const now = Date.now();
+    const aIsRecentSession = now - actA < 1000 * 60 * 60 * 12;
+    const bIsRecentSession = now - actB < 1000 * 60 * 60 * 12;
+
+    if (todayA && !bIsRecentSession) return -1;
+    if (todayB && !aIsRecentSession) return 1;
+  }
+
+  if (Math.abs(actA - actB) > 500) {
+    return actB - actA;
+  }
+
+  if (todayA !== todayB) {
+    return todayA ? -1 : 1;
+  }
+
+  const seqA = Number(a.seqNumber || 0);
+  const seqB = Number(b.seqNumber || 0);
+  if (seqA !== seqB) {
+    return seqB - seqA;
+  }
+  return a.name.localeCompare(b.name, 'es');
 }
 
 export interface ItemEditRowProps {
@@ -213,6 +594,7 @@ ItemEditRow.displayName = 'ItemEditRow';
 export interface ItemRowProps {
   item: ShoppingItem;
   isEditing: boolean;
+  distinctLocations: string[];
   onSaveEditing: (id: string, updates: Partial<ShoppingItem>) => void;
   onCancelEditing: () => void;
   onToggleCompleted: (id: string) => void;
@@ -220,6 +602,8 @@ export interface ItemRowProps {
   onStepQuantity: (item: ShoppingItem, delta: number) => void;
   onResetItem: (id: string) => void;
   onDeleteItem: (id: string) => void;
+  onProductDateChange: (item: ShoppingItem, newDate: string) => void;
+  onMoveItemToStore: (item: ShoppingItem, newStore: string) => void;
   onOpenPriceHistory?: (item: ShoppingItem) => void;
 }
 
@@ -227,6 +611,7 @@ export const ItemRow = React.memo<ItemRowProps>(
   ({
     item,
     isEditing,
+    distinctLocations,
     onSaveEditing,
     onCancelEditing,
     onToggleCompleted,
@@ -234,6 +619,8 @@ export const ItemRow = React.memo<ItemRowProps>(
     onStepQuantity,
     onResetItem,
     onDeleteItem,
+    onProductDateChange,
+    onMoveItemToStore,
     onOpenPriceHistory,
   }) => {
     if (isEditing) {
@@ -319,6 +706,17 @@ export const ItemRow = React.memo<ItemRowProps>(
           >
             {item.name}
           </span>
+
+          <ProductPurchaseDateSelect
+            item={item}
+            onChangeDate={(newDate) => onProductDateChange(item, newDate)}
+          />
+
+          <ProductStoreSelect
+            item={item}
+            stores={distinctLocations}
+            onChangeStore={(newStore) => onMoveItemToStore(item, newStore)}
+          />
 
           {item.completed ? (
             <span
@@ -465,6 +863,9 @@ export const ItemRow = React.memo<ItemRowProps>(
     if (prevProps.onSaveEditing !== nextProps.onSaveEditing) return false;
     if (prevProps.onCancelEditing !== nextProps.onCancelEditing) return false;
     if (prevProps.onOpenPriceHistory !== nextProps.onOpenPriceHistory) return false;
+    if (prevProps.distinctLocations !== nextProps.distinctLocations) return false;
+    if (prevProps.onProductDateChange !== nextProps.onProductDateChange) return false;
+    if (prevProps.onMoveItemToStore !== nextProps.onMoveItemToStore) return false;
     return true;
   }
 );
@@ -476,6 +877,7 @@ export interface CardQuickAddFormProps {
   findItemById: (id: string) => ShoppingItem | undefined;
   onAddItem: (item: Omit<ShoppingItem, 'id' | 'timestamp' | 'updatedAt'>) => void;
   onUpdateItem: (id: string, updates: Partial<ShoppingItem>) => void;
+  onPromoteStoreToTop?: (storeName: string) => void;
   onCancel: () => void;
 }
 
@@ -485,6 +887,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
   findItemById,
   onAddItem,
   onUpdateItem,
+  onPromoteStoreToTop,
   onCancel,
 }) => {
   const [quickAddName, setQuickAddName] = useState('');
@@ -533,6 +936,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
     if (existing) {
       const targetInList = findItemById(existing.id);
       if (targetInList) {
+        const now = Date.now();
         if (targetInList.completed) {
           onUpdateItem(targetInList.id, {
             completed: false,
@@ -540,6 +944,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
             unitPrice: finalPrice > 0 ? finalPrice : targetInList.unitPrice,
             location: storeName,
             category: finalCat !== 'General' ? finalCat : targetInList.category,
+            timestamp: now,
           });
         } else {
           const updatedQty = Math.round(((targetInList.quantity || 1) + finalQty) * 1000) / 1000;
@@ -548,8 +953,10 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
             unitPrice: finalPrice > 0 ? finalPrice : targetInList.unitPrice,
             location: storeName,
             category: finalCat !== 'General' ? finalCat : targetInList.category,
+            timestamp: now,
           });
         }
+        onPromoteStoreToTop?.(storeName);
         onCancel();
         return;
       }
@@ -564,6 +971,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
       completed: false,
     });
 
+    onPromoteStoreToTop?.(storeName);
     onCancel();
   };
 
@@ -735,6 +1143,7 @@ export interface StoreGroupCardProps {
   isQuickAddOpen: boolean;
   editingId: string | null;
   catalogProducts: CatalogProductSuggestion[];
+  distinctLocations: string[];
   findItemById: (id: string) => ShoppingItem | undefined;
   onToggleGroupCollapse: (location: string) => void;
   onToggleCardQuickAdd: (location: string) => void;
@@ -754,6 +1163,9 @@ export interface StoreGroupCardProps {
   onStepQuantity: (item: ShoppingItem, delta: number) => void;
   onResetItem: (id: string) => void;
   onDeleteItem: (id: string) => void;
+  onProductDateChange: (item: ShoppingItem, newDate: string) => void;
+  onMoveItemToStore: (item: ShoppingItem, newStore: string) => void;
+  onPromoteStoreToTop: (storeName: string) => void;
   onOpenPriceHistory?: (item: ShoppingItem) => void;
 }
 
@@ -768,6 +1180,7 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
     isQuickAddOpen,
     editingId,
     catalogProducts,
+    distinctLocations,
     findItemById,
     onToggleGroupCollapse,
     onToggleCardQuickAdd,
@@ -787,6 +1200,9 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
     onStepQuantity,
     onResetItem,
     onDeleteItem,
+    onProductDateChange,
+    onMoveItemToStore,
+    onPromoteStoreToTop,
     onOpenPriceHistory,
   }) => {
     return (
@@ -922,9 +1338,22 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
                       <div className="preview-cat-icon">
                         <CategoryIcon size={13} aria-hidden="true" />
                       </div>
-                      <span className="preview-name">{it.name}</span>
+                      <span className="preview-name" title={it.name}>
+                        {it.name}
+                      </span>
                     </div>
                     <div className="preview-right">
+                      <ProductStoreSelect
+                        item={it}
+                        stores={distinctLocations}
+                        compact
+                        onChangeStore={(newStore) => onMoveItemToStore(it, newStore)}
+                      />
+                      <ProductPurchaseDateSelect
+                        item={it}
+                        compact
+                        onChangeDate={(newDate) => onProductDateChange(it, newDate)}
+                      />
                       <span className="preview-qty tabular-nums">
                         {formatNumber(it.quantity)} un.
                       </span>
@@ -971,6 +1400,7 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
             findItemById={findItemById}
             onAddItem={onAddItem}
             onUpdateItem={onUpdateItem}
+            onPromoteStoreToTop={onPromoteStoreToTop}
             onCancel={onCloseCardQuickAdd}
           />
         )}
@@ -986,6 +1416,7 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
                   key={item.id}
                   item={item}
                   isEditing={editingId === item.id}
+                  distinctLocations={distinctLocations}
                   onSaveEditing={onSaveEditing}
                   onCancelEditing={onCancelEditing}
                   onToggleCompleted={onToggleCompleted}
@@ -993,6 +1424,8 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
                   onStepQuantity={onStepQuantity}
                   onResetItem={onResetItem}
                   onDeleteItem={onDeleteItem}
+                  onProductDateChange={onProductDateChange}
+                  onMoveItemToStore={onMoveItemToStore}
                   onOpenPriceHistory={onOpenPriceHistory}
                 />
               ))}
@@ -1065,6 +1498,10 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
     if (prev.onResetItem !== next.onResetItem) return false;
     if (prev.onDeleteItem !== next.onDeleteItem) return false;
     if (prev.onOpenPriceHistory !== next.onOpenPriceHistory) return false;
+    if (prev.distinctLocations !== next.distinctLocations) return false;
+    if (prev.onProductDateChange !== next.onProductDateChange) return false;
+    if (prev.onMoveItemToStore !== next.onMoveItemToStore) return false;
+    if (prev.onPromoteStoreToTop !== next.onPromoteStoreToTop) return false;
 
     return true;
   }
@@ -1076,9 +1513,12 @@ interface AddItemFormProps {
   distinctCategories: string[];
   distinctLocations: string[];
   nextSeqSkuCode: string;
+  origin?: RouteOrigin;
   findItemById: (id: string) => ShoppingItem | undefined;
   onAddItem: (item: Omit<ShoppingItem, 'id' | 'timestamp' | 'updatedAt'>) => void;
   onUpdateItem: (id: string, updates: Partial<ShoppingItem>) => void;
+  onPromoteStoreToTop: (storeName: string) => void;
+  onCoordsUpdated: () => void;
 }
 
 const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
@@ -1086,14 +1526,19 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
   distinctCategories,
   distinctLocations,
   nextSeqSkuCode,
+  origin,
   findItemById,
   onAddItem,
   onUpdateItem,
+  onPromoteStoreToTop,
+  onCoordsUpdated,
 }) => {
   const [name, setName] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [unitPrice, setUnitPrice] = useState('');
   const [location, setLocation] = useState('');
+  const [storeAddress, setStoreAddress] = useState('');
+  const [isAddressAutoFilled, setIsAddressAutoFilled] = useState(false);
   const [category, setCategory] = useState('');
 
   const [selectedExistingItem, setSelectedExistingItem] = useState<CatalogProductSuggestion | null>(null);
@@ -1130,6 +1575,58 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
   const isExistingInCatalog = Boolean(exactCatalogMatch);
   const nextSkuCode = exactCatalogMatch ? exactCatalogMatch.skuCode : nextSeqSkuCode;
 
+  const handleLocationInputChange = (nextLoc: string) => {
+    setLocation(nextLoc);
+    const savedAddr = getSavedAddressForStore(nextLoc);
+    if (savedAddr) {
+      setStoreAddress(savedAddr);
+      setIsAddressAutoFilled(true);
+    } else if (isAddressAutoFilled) {
+      setStoreAddress('');
+      setIsAddressAutoFilled(false);
+    }
+  };
+
+  const persistAndGeocodeStoreAddress = (storeName: string, rawAddress: string) => {
+    const cleanStore = (storeName || '').trim();
+    const cleanAddr = (rawAddress || '').trim();
+    if (!cleanStore || isPendingLocationName(cleanStore) || !cleanAddr) return;
+
+    const currentSaved = getSavedAddressForStore(cleanStore);
+    const existingMap = loadStoredCoordinates();
+    const key = normalizeStoreKey(cleanStore);
+    const existingEntry = existingMap[key];
+
+    saveStoreCoordinate(cleanStore, {
+      lat: existingEntry?.lat ?? origin?.lat ?? -27.469213,
+      lng: existingEntry?.lng ?? origin?.lng ?? -58.830635,
+      address: cleanAddr,
+      displayName: cleanStore,
+      source: 'manual',
+    });
+    onCoordsUpdated();
+
+    if (cleanAddr.toLowerCase() !== currentSaved.toLowerCase() || !existingEntry) {
+      import('../utils/mapRoute')
+        .then(({ geocodeAddress }) => geocodeAddress(cleanAddr))
+        .then((resolved) => {
+          if (resolved && resolved.lat && resolved.lng) {
+            saveStoreCoordinate(cleanStore, {
+              lat: resolved.lat,
+              lng: resolved.lng,
+              address: cleanAddr,
+              displayName: cleanStore,
+              source: 'manual',
+            });
+            onCoordsUpdated();
+          }
+        })
+        .catch(() => {
+          // Geocoding en segundo plano no bloqueante
+        });
+    }
+  };
+
   const handleSelectSuggestion = (sug: CatalogProductSuggestion) => {
     setName(sug.name);
     setSelectedExistingItem(sug);
@@ -1139,7 +1636,7 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
       setCategory(sug.category || 'General');
     }
     if (!location.trim() || location === 'General' || isPendingLocationName(location)) {
-      setLocation(sug.location || 'General');
+      handleLocationInputChange(sug.location || 'General');
     }
     if ((!unitPrice.trim() || unitPrice === '0') && sug.unitPrice > 0) {
       setUnitPrice(String(sug.unitPrice));
@@ -1157,27 +1654,40 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
     const finalPrice = parsedPrice >= 0 ? Math.round(parsedPrice * 100) / 100 : 0;
     const finalLoc = location.trim() || 'General';
     const finalCat = category.trim() || 'General';
+    const now = Date.now();
+
+    if (storeAddress.trim() && !isPendingLocationName(finalLoc)) {
+      persistAndGeocodeStoreAddress(finalLoc, storeAddress.trim());
+    }
 
     if (exactCatalogMatch) {
       const targetInList = findItemById(exactCatalogMatch.id);
       if (targetInList) {
+        const resolvedLoc =
+          finalLoc !== 'General' ? finalLoc : targetInList.location || 'General';
         if (targetInList.completed) {
           onUpdateItem(targetInList.id, {
             completed: false,
             quantity: finalQty,
             unitPrice: finalPrice > 0 ? finalPrice : targetInList.unitPrice,
-            location: finalLoc !== 'General' ? finalLoc : targetInList.location,
+            location: resolvedLoc,
             category: finalCat !== 'General' ? finalCat : targetInList.category,
+            timestamp: now,
           });
         } else {
           const updatedQty = Math.round(((targetInList.quantity || 1) + finalQty) * 1000) / 1000;
           onUpdateItem(targetInList.id, {
             quantity: updatedQty,
             unitPrice: finalPrice > 0 ? finalPrice : targetInList.unitPrice,
-            location: finalLoc !== 'General' ? finalLoc : targetInList.location,
+            location: resolvedLoc,
             category: finalCat !== 'General' ? finalCat : targetInList.category,
+            timestamp: now,
           });
         }
+        if (storeAddress.trim() && !isPendingLocationName(resolvedLoc)) {
+          persistAndGeocodeStoreAddress(resolvedLoc, storeAddress.trim());
+        }
+        onPromoteStoreToTop(resolvedLoc);
         setName('');
         setQuantity('1');
         setUnitPrice('');
@@ -1196,6 +1706,7 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
       completed: false,
     });
 
+    onPromoteStoreToTop(finalLoc);
     setName('');
     setQuantity('1');
     setUnitPrice('');
@@ -1370,7 +1881,7 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
           aria-label="Lugar o Supermercado"
           autoComplete="off"
           value={location}
-          onChange={(e) => setLocation(e.target.value)}
+          onChange={(e) => handleLocationInputChange(e.target.value)}
         />
         <datalist id="location-suggestions">
           <option value="Por averiguar" />
@@ -1378,6 +1889,34 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
             <option key={loc} value={loc} />
           ))}
         </datalist>
+      </div>
+
+      <div
+        className={`input-wrapper input-wrapper-addr ${
+          isAddressAutoFilled && storeAddress ? 'has-saved-addr' : ''
+        }`}
+        title={
+          isAddressAutoFilled && storeAddress
+            ? `Dirección registrada de ${location}: ${storeAddress}`
+            : 'Dirección del local (se guarda automáticamente con el comercio)'
+        }
+      >
+        <Navigation className="input-icon" size={17} aria-hidden="true" />
+        <label htmlFor="storeAddressInput" className="sr-only">
+          Dirección del local
+        </label>
+        <input
+          type="text"
+          id="storeAddressInput"
+          placeholder="Dirección del local (ej: Av. 3 de Abril 1200)"
+          aria-label="Dirección del local"
+          autoComplete="off"
+          value={storeAddress}
+          onChange={(e) => {
+            setStoreAddress(e.target.value);
+            setIsAddressAutoFilled(false);
+          }}
+        />
       </div>
 
       <div className="input-wrapper input-wrapper-cat">
@@ -1441,7 +1980,15 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
   totalSpent: totalSpentProp,
   onOpenReplenish,
   onOpenPriceHistory,
+  origin,
+  onEditStoreLocation,
 }) => {
+  // Versión de coordenadas para refrescar el mapa lateral al guardar direcciones
+  const [coordsVersion, setCoordsVersion] = useState(0);
+  const handleCoordsUpdated = useCallback(() => {
+    setCoordsVersion((v) => v + 1);
+  }, []);
+
   // Quick-Add directo en tarjeta de comercio (comercio con formulario activo)
   const [quickAddStore, setQuickAddStore] = useState<string | null>(null);
   const quickAddStoreRef = useRef<string | null>(quickAddStore);
@@ -1467,6 +2014,11 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
   const [hideEmptyStores, setHideEmptyStores] = useState<boolean>(() =>
     loadStoredHideEmptyStores()
   );
+  const [sortOrder, setSortOrder] = useState<ListSortOrder>(() =>
+    loadStoredListSortOrder()
+  );
+  const sortOrderRef = useRef<ListSortOrder>(sortOrder);
+  sortOrderRef.current = sortOrder;
   const [shoppingMode, setShoppingMode] = useState<boolean>(() => loadStoredSuperMode());
   const [activeFilterChip, setActiveFilterChip] = useState<string>('__ALL__');
 
@@ -1492,6 +2044,113 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
   locationOrderRef.current = locationOrder;
   const onSetLocationOrderRef = useRef(onSetLocationOrder);
   onSetLocationOrderRef.current = onSetLocationOrder;
+  const collapsedGroupsRef = useRef<string[]>(collapsedGroups);
+  collapsedGroupsRef.current = collapsedGroups;
+  const onSetCollapsedGroupsRef = useRef(onSetCollapsedGroups);
+  onSetCollapsedGroupsRef.current = onSetCollapsedGroups;
+
+  const handleSortOrderChange = useCallback((nextOrder: ListSortOrder) => {
+    sortOrderRef.current = nextOrder;
+    setSortOrder(nextOrder);
+    saveStoredListSortOrder(nextOrder);
+  }, []);
+
+  const promoteStoreToTop = useCallback((storeName: string) => {
+    const clean = (storeName || '').trim();
+    if (!clean || isPendingLocationName(clean)) return;
+
+    if (sortOrderRef.current === 'oldest') {
+      handleSortOrderChange('newest');
+    }
+
+    const normTarget = normalizeLocKey(clean);
+    const filteredOrder = locationOrderRef.current.filter((l) => normalizeLocKey(l) !== normTarget);
+    onSetLocationOrderRef.current([clean, ...filteredOrder]);
+
+    if (collapsedGroupsRef.current.some((g) => normalizeLocKey(g) === normTarget)) {
+      onSetCollapsedGroupsRef.current(
+        collapsedGroupsRef.current.filter((g) => normalizeLocKey(g) !== normTarget)
+      );
+    }
+  }, [handleSortOrderChange]);
+
+  const handleProductDateChange = useCallback(
+    (item: ShoppingItem, newDate: string) => {
+      const now = Date.now();
+      const tempItem: ShoppingItem = { ...item, plannedDate: newDate || undefined };
+      const markedToday = isItemScheduledForToday(tempItem);
+
+      onUpdateItem(item.id, {
+        plannedDate: newDate || undefined,
+        ...(markedToday ? { timestamp: now } : {}),
+      });
+
+      if (markedToday && item.location) {
+        promoteStoreToTop(item.location);
+      }
+    },
+    [onUpdateItem, promoteStoreToTop]
+  );
+
+  const handleMoveItemToStore = useCallback(
+    (item: ShoppingItem, targetStore: string) => {
+      const cleanStore = targetStore.trim() || 'General';
+      const now = Date.now();
+      onUpdateItem(item.id, {
+        location: cleanStore,
+        timestamp: now,
+      });
+      if (!isPendingLocationName(cleanStore)) {
+        promoteStoreToTop(cleanStore);
+      }
+    },
+    [onUpdateItem, promoteStoreToTop]
+  );
+
+  const handleReorderLocationManual = useCallback(
+    (direction: 'up' | 'down', loc: string) => {
+      if (sortOrderRef.current !== 'manual') {
+        handleSortOrderChange('manual');
+      }
+      onReorderLocation(direction, loc);
+    },
+    [handleSortOrderChange, onReorderLocation]
+  );
+
+  const handleClearTodayDate = useCallback(
+    (id: string) => {
+      onUpdateItem(id, { plannedDate: undefined });
+    },
+    [onUpdateItem]
+  );
+
+  const handleMoveToToday = useCallback(
+    (id: string) => {
+      onUpdateItem(id, { plannedDate: 'HOY', timestamp: Date.now() });
+    },
+    [onUpdateItem]
+  );
+
+  const handleMoveToTomorrow = useCallback(
+    (id: string) => {
+      onUpdateItem(id, { plannedDate: getTomorrowFullDate(), timestamp: Date.now() });
+    },
+    [onUpdateItem]
+  );
+
+  // Productos programados para comprar HOY y MAÑANA
+  const todayScheduledItems = useMemo(
+    () => items.filter((i) => isItemScheduledForToday(i)),
+    [items]
+  );
+
+  const tomorrowScheduledItems = useMemo(
+    () => items.filter((i) => isItemScheduledForTomorrow(i)),
+    [items]
+  );
+
+  const hasRoutePanelItems =
+    todayScheduledItems.length > 0 || tomorrowScheduledItems.length > 0;
 
   // Editing item state (almacena el ID del ítem en edición inline)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1695,16 +2354,21 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     return query ? query.split(/\s+/) : [];
   }, [deferredSearchQuery]);
 
-  // Pending location items (also filtered by searchQuery and quick filter chip if active)
+  // Pending location items (also filtered by searchQuery, chip and sorted by load date)
   const pendingItems = useMemo(() => {
-    return items.filter((it) => {
+    const list = items.filter((it) => {
       if (it.completed || !isPendingLocationName(it.location)) return false;
       if (!matchesChipFilter(it)) return false;
       if (normalizedSearchTokens.length === 0) return true;
       const haystack = searchableTextById.get(it.id) || '';
       return normalizedSearchTokens.every((tok) => haystack.includes(tok));
     });
-  }, [items, matchesChipFilter, normalizedSearchTokens, searchableTextById]);
+
+    return list.sort((a, b) => {
+      const cmp = compareItemsByLoadDateDesc(a, b);
+      return sortOrder === 'oldest' ? -cmp : cmp;
+    });
+  }, [items, matchesChipFilter, normalizedSearchTokens, searchableTextById, sortOrder]);
 
   const handleAssignPending = (itemId: string) => {
     const targetStore = pendingAssignMap[itemId];
@@ -1743,18 +2407,36 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     Object.keys(groups).forEach((loc) => {
       groups[loc].sort((a, b) => {
         if (a.completed !== b.completed) return a.completed ? 1 : -1;
-        const seqA = Number(a.seqNumber || 0);
-        const seqB = Number(b.seqNumber || 0);
-        if (seqA !== seqB) return seqB - seqA;
-        const timeA = Number(a.timestamp || 0);
-        const timeB = Number(b.timestamp || 0);
-        if (timeA !== timeB) return timeB - timeA;
-        return a.name.localeCompare(b.name, 'es');
+        const cmp = compareItemsByLoadDateDesc(a, b);
+        return sortOrder === 'oldest' ? -cmp : cmp;
       });
     });
 
     const normalizedOrder = locationOrder.map(normalizeLocKey);
+
+    const getRepresentativeItemForStore = (loc: string): ShoppingItem | undefined => {
+      const storeItems = groups[loc] || [];
+      if (storeItems.length === 0) return undefined;
+      const pendingInStore = storeItems.filter((i) => !i.completed);
+      const pool = pendingInStore.length > 0 ? pendingInStore : storeItems;
+      return pool[0];
+    };
+
     const sortedLocations = Object.keys(groups).sort((a, b) => {
+      if (sortOrder === 'newest' || sortOrder === 'oldest') {
+        const repA = getRepresentativeItemForStore(a);
+        const repB = getRepresentativeItemForStore(b);
+        if (repA && repB) {
+          if (repA.completed !== repB.completed) {
+            return repA.completed ? 1 : -1;
+          }
+          const cmp = compareItemsByLoadDateDesc(repA, repB);
+          if (cmp !== 0) {
+            return sortOrder === 'oldest' ? -cmp : cmp;
+          }
+        }
+      }
+
       const ia = normalizedOrder.indexOf(normalizeLocKey(a));
       const ib = normalizedOrder.indexOf(normalizeLocKey(b));
       if (ia === -1 && ib === -1) return a.localeCompare(b, 'es');
@@ -1808,6 +2490,7 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     normalizedSearchTokens,
     searchableTextById,
     locationOrder,
+    sortOrder,
   ]);
 
   const groupedItemsRef = useRef(groupedItems);
@@ -1889,8 +2572,11 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     const [moved] = reordered.splice(fromIdx, 1);
     reordered.splice(toIdx, 0, moved);
 
+    if (sortOrderRef.current !== 'manual') {
+      handleSortOrderChange('manual');
+    }
     onSetLocationOrderRef.current(reordered);
-  }, []);
+  }, [handleSortOrderChange]);
 
   const handleStoreDragEnd = useCallback(() => {
     draggedLocationRef.current = null;
@@ -1916,9 +2602,12 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
           distinctCategories={distinctCategories}
           distinctLocations={distinctLocations}
           nextSeqSkuCode={nextSeqSkuCode}
+          origin={origin}
           findItemById={findItemById}
           onAddItem={onAddItem}
           onUpdateItem={onUpdateItem}
+          onPromoteStoreToTop={promoteStoreToTop}
+          onCoordsUpdated={handleCoordsUpdated}
         />
       )}
 
@@ -1945,6 +2634,24 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
           </div>
 
           <div className="toolbar-controls-group">
+            <div className="toolbar-sort-wrapper" title="Ordenar productos y comercios por fecha de carga">
+              <ArrowUpDown size={14} className="toolbar-sort-icon" aria-hidden="true" />
+              <label htmlFor="sortOrderSelect" className="toolbar-sort-label">
+                Fecha de carga:
+              </label>
+              <select
+                id="sortOrderSelect"
+                className="toolbar-sort-select"
+                aria-label="Ordenar por fecha de carga"
+                value={sortOrder}
+                onChange={(e) => handleSortOrderChange(e.target.value as ListSortOrder)}
+              >
+                <option value="newest">Últimos primero</option>
+                <option value="oldest">Más antiguos primero</option>
+                <option value="manual">Orden manual de locales</option>
+              </select>
+            </div>
+
             <div className="form-check">
               <input
                 type="checkbox"
@@ -2292,6 +2999,17 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
                             </span>
                           </div>
                           <div className="pending-item-details tabular-nums">
+                            <ProductPurchaseDateSelect
+                              item={item}
+                              compact
+                              onChangeDate={(newDate) => handleProductDateChange(item, newDate)}
+                            />
+                            <ProductStoreSelect
+                              item={item}
+                              stores={distinctLocations}
+                              compact
+                              onChangeStore={(newStore) => handleMoveItemToStore(item, newStore)}
+                            />
                             <span className="pending-qty-badge">
                               Cant: {formatNumber(item.quantity)}
                             </span>
@@ -2379,87 +3097,116 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
           </section>
         )}
 
-        {/* Lista de compras agrupada por ubicación */}
+        {/* Layout dividido cuando hay productos marcados para HOY o Mañana */}
         <div
-          id="shoppingListContainer"
-          className={`shopping-list-container ${layoutMode === 'grid' ? 'view-grid' : ''}`}
-          role="region"
-          aria-live="polite"
-          aria-label="Lista de compras agrupada por ubicación"
+          className={`list-workspace-split ${
+            hasRoutePanelItems ? 'has-today-route' : ''
+          }`}
         >
-          {groupedItems.length === 0 ? (
-            <div className="empty-state">
-              <div className="empty-icon-wrap" aria-hidden="true">
-                <Package size={44} className="empty-icon" aria-hidden="true" />
-              </div>
-              <h3>
-                {items.length > 0
-                  ? 'No hay comercios que coincidan con el filtro'
-                  : 'Tu lista está vacía'}
-              </h3>
-              <p>
-                {items.length > 0
-                  ? shoppingMode
-                    ? 'Todos los productos visibles están completados o filtrados. Puedes desactivar Modo Súper o limpiar los filtros.'
-                    : 'Prueba desactivando "Ocultar 0 pendientes", "Ocultar Comprados" o limpiando los filtros activos.'
-                  : 'Agrega productos usando el formulario superior o escanea un ticket para comenzar a organizarte.'}
-              </p>
-              {hasActiveFilters && items.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => {
-                    setActiveFilterChip('__ALL__');
-                    setSearchQuery('');
-                  }}
-                >
-                  <X size={14} aria-hidden="true" />
-                  <span>Limpiar filtros activos</span>
-                </button>
+          <div className="list-workspace-main">
+            {/* Lista de compras agrupada por ubicación */}
+            <div
+              id="shoppingListContainer"
+              className={`shopping-list-container ${layoutMode === 'grid' ? 'view-grid' : ''}`}
+              role="region"
+              aria-live="polite"
+              aria-label="Lista de compras agrupada por ubicación"
+            >
+              {groupedItems.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-icon-wrap" aria-hidden="true">
+                    <Package size={44} className="empty-icon" aria-hidden="true" />
+                  </div>
+                  <h3>
+                    {items.length > 0
+                      ? 'No hay comercios que coincidan con el filtro'
+                      : 'Tu lista está vacía'}
+                  </h3>
+                  <p>
+                    {items.length > 0
+                      ? shoppingMode
+                        ? 'Todos los productos visibles están completados o filtrados. Puedes desactivar Modo Súper o limpiar los filtros.'
+                        : 'Prueba desactivando "Ocultar 0 pendientes", "Ocultar Comprados" o limpiando los filtros activos.'
+                      : 'Agrega productos usando el formulario superior o escanea un ticket para comenzar a organizarte.'}
+                  </p>
+                  {hasActiveFilters && items.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      onClick={() => {
+                        setActiveFilterChip('__ALL__');
+                        setSearchQuery('');
+                      }}
+                    >
+                      <X size={14} aria-hidden="true" />
+                      <span>Limpiar filtros activos</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                groupedItems.map((group, groupIdx) => {
+                  const isCollapsed = isGroupCollapsed(group.location);
+                  const isDragging = draggedLocation === group.location;
+                  const isDragOver = dragOverLocation === group.location;
+                  const isQuickAddOpen = quickAddStore === group.location;
+
+                  return (
+                    <StoreGroupCard
+                      key={group.location}
+                      group={group}
+                      groupIdx={groupIdx}
+                      totalGroups={groupedItems.length}
+                      isCollapsed={isCollapsed}
+                      isDragging={isDragging}
+                      isDragOver={isDragOver}
+                      isQuickAddOpen={isQuickAddOpen}
+                      editingId={editingId}
+                      catalogProducts={catalogProducts}
+                      distinctLocations={distinctLocations}
+                      findItemById={findItemById}
+                      onToggleGroupCollapse={onToggleGroupCollapse}
+                      onToggleCardQuickAdd={handleToggleCardQuickAdd}
+                      onCloseCardQuickAdd={handleCloseCardQuickAdd}
+                      onAddItem={onAddItem}
+                      onUpdateItem={onUpdateItem}
+                      onResetStoreCompleted={onResetStoreCompleted}
+                      onReorderLocation={handleReorderLocationManual}
+                      onStoreDragStart={handleStoreDragStart}
+                      onStoreDragOver={handleStoreDragOver}
+                      onStoreDrop={handleStoreDrop}
+                      onStoreDragEnd={handleStoreDragEnd}
+                      onToggleCompleted={onToggleCompleted}
+                      onStartEditing={startEditing}
+                      onSaveEditing={saveEditing}
+                      onCancelEditing={cancelEditing}
+                      onStepQuantity={handleStepQuantity}
+                      onResetItem={onResetItem}
+                      onDeleteItem={onDeleteItem}
+                      onProductDateChange={handleProductDateChange}
+                      onMoveItemToStore={handleMoveItemToStore}
+                      onPromoteStoreToTop={promoteStoreToTop}
+                      onOpenPriceHistory={onOpenPriceHistory}
+                    />
+                  );
+                })
               )}
             </div>
-          ) : (
-            groupedItems.map((group, groupIdx) => {
-              const isCollapsed = isGroupCollapsed(group.location);
-              const isDragging = draggedLocation === group.location;
-              const isDragOver = dragOverLocation === group.location;
-              const isQuickAddOpen = quickAddStore === group.location;
+          </div>
 
-              return (
-                <StoreGroupCard
-                  key={group.location}
-                  group={group}
-                  groupIdx={groupIdx}
-                  totalGroups={groupedItems.length}
-                  isCollapsed={isCollapsed}
-                  isDragging={isDragging}
-                  isDragOver={isDragOver}
-                  isQuickAddOpen={isQuickAddOpen}
-                  editingId={editingId}
-                  catalogProducts={catalogProducts}
-                  findItemById={findItemById}
-                  onToggleGroupCollapse={onToggleGroupCollapse}
-                  onToggleCardQuickAdd={handleToggleCardQuickAdd}
-                  onCloseCardQuickAdd={handleCloseCardQuickAdd}
-                  onAddItem={onAddItem}
-                  onUpdateItem={onUpdateItem}
-                  onResetStoreCompleted={onResetStoreCompleted}
-                  onReorderLocation={onReorderLocation}
-                  onStoreDragStart={handleStoreDragStart}
-                  onStoreDragOver={handleStoreDragOver}
-                  onStoreDrop={handleStoreDrop}
-                  onStoreDragEnd={handleStoreDragEnd}
-                  onToggleCompleted={onToggleCompleted}
-                  onStartEditing={startEditing}
-                  onSaveEditing={saveEditing}
-                  onCancelEditing={cancelEditing}
-                  onStepQuantity={handleStepQuantity}
-                  onResetItem={onResetItem}
-                  onDeleteItem={onDeleteItem}
-                  onOpenPriceHistory={onOpenPriceHistory}
-                />
-              );
-            })
+          {hasRoutePanelItems && (
+            <Suspense fallback={null}>
+              <TodayRouteSidePanel
+                todayItems={todayScheduledItems}
+                tomorrowItems={tomorrowScheduledItems}
+                origin={origin}
+                coordsVersion={coordsVersion}
+                onToggleCompleted={onToggleCompleted}
+                onClearTodayDate={handleClearTodayDate}
+                onMoveToToday={handleMoveToToday}
+                onMoveToTomorrow={handleMoveToTomorrow}
+                onEditStoreLocation={onEditStoreLocation}
+              />
+            </Suspense>
           )}
         </div>
 

@@ -463,6 +463,7 @@ export const App: React.FC = () => {
             ? {
                 ...i,
                 completed: false,
+                plannedDate: undefined,
                 lastPurchasedDate: undefined,
                 receiptId: undefined,
                 updatedAt: Date.now(),
@@ -1388,6 +1389,8 @@ export const App: React.FC = () => {
             totalSpent={metrics.totalSpent}
             onOpenReplenish={handleOpenReplenish}
             onOpenPriceHistory={handleOpenPriceHistory}
+            origin={origin}
+            onEditStoreLocation={handleOpenEditStore}
           />
         )}
 

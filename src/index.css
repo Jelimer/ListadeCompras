@@ -3804,3 +3804,503 @@ button.price-trend-badge:focus-visible {
     color: #000000 !important;
   }
 }
+
+/* ==========================================================================
+   INTEGRACIÓN AI STUDIO: ANCHO COMPLETO, DIRECCIÓN DE LOCAL Y TARJETAS
+   ========================================================================== */
+
+html, body, #root {
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+}
+
+body {
+  padding: 4px 6px;
+}
+
+@media (min-width: 768px) {
+  body {
+    padding: 6px 8px;
+  }
+}
+
+@media (max-width: 639.98px) {
+  body {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+.container, #main-content, .dashboard-grid, .view-panel, #panel-stats, .kpi-dashboard-wrapper {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.shopping-list-container.view-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+  gap: 18px;
+}
+
+.location-group-card {
+  overflow: visible;
+  width: 100%;
+}
+
+.shopping-list-container.view-grid .location-group-card {
+  align-self: start;
+  width: 100%;
+}
+
+.location-group-card.is-collapsed .location-header {
+  border-bottom-left-radius: var(--radius-md, 10px);
+  border-bottom-right-radius: var(--radius-md, 10px);
+}
+
+.location-group-card.is-collapsed:has(.card-collapsed-preview) .location-header {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.shopping-list-container.view-grid .location-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.shopping-list-container.view-grid .location-title-toggle {
+  flex: 1 1 100%;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.shopping-list-container.view-grid .location-name {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  word-break: break-word;
+  line-height: 1.3;
+}
+
+.shopping-list-container.view-grid .location-actions {
+  width: 100%;
+  margin-left: 0;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.preview-item-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 12px;
+}
+
+.preview-price {
+  font-size: 13.5px;
+  min-width: 78px;
+  text-align: right;
+}
+
+.input-section .input-wrapper-qty, .input-section .input-wrapper-price {
+  max-width: none !important;
+}
+
+.input-wrapper-addr.has-saved-addr input {
+  border-color: rgba(29, 78, 216, 0.45);
+  background: rgba(29, 78, 216, 0.04);
+}
+
+[data-theme='dark'] .input-wrapper-addr.has-saved-addr input {
+  border-color: rgba(96, 165, 250, 0.45);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  .input-section {
+    display: grid;
+    grid-template-columns: 2fr auto 0.9fr 1.1fr;
+    gap: 10px;
+    align-items: center;
+  }
+}
+
+@media (min-width: 1200px) {
+  .input-section {
+    display: grid;
+    grid-template-columns: minmax(190px, 1.9fr) auto minmax(78px, 0.6fr) minmax(115px, 0.85fr) minmax(160px, 1.25fr) minmax(185px, 1.45fr) minmax(130px, 1fr) auto !important;
+    gap: 10px;
+    padding: 14px 16px;
+    align-items: center;
+  }
+}
+
+/* ==========================================================================
+   ORDEN POR FECHA DE CARGA, SELECTOR DE FECHA DE COMPRA (HOY / DD/MM) Y PANEL DE RUTA HOY
+   ========================================================================== */
+
+.toolbar-sort-wrapper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.toolbar-sort-icon {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.toolbar-sort-label {
+  color: var(--text-secondary);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.toolbar-sort-select {
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+  padding-right: 4px;
+}
+
+.toolbar-sort-select option {
+  background: var(--card-bg);
+  color: var(--text-main);
+}
+
+/* Selector de Fecha de compra al lado de cada producto */
+.product-date-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.product-date-select-wrap.is-compact {
+  padding: 2px 7px;
+  font-size: 11.5px;
+}
+
+.product-date-select-wrap:hover {
+  border-color: var(--primary);
+}
+
+.product-date-select-wrap.is-today {
+  background: rgba(29, 78, 216, 0.12);
+  border-color: var(--primary);
+  color: var(--primary);
+  box-shadow: 0 0 0 1px rgba(29, 78, 216, 0.15);
+}
+
+[data-theme="dark"] .product-date-select-wrap.is-today {
+  background: rgba(59, 130, 246, 0.22);
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+
+.product-date-select-wrap.has-date {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: var(--border-strong, var(--border));
+  color: var(--text-main);
+}
+
+[data-theme="dark"] .product-date-select-wrap.has-date {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.product-date-select-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.product-date-select {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+  padding: 0 2px 0 0;
+  max-width: 122px;
+}
+
+.product-date-select option {
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.product-date-hidden-picker {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0;
+}
+
+/* Selector Desplegable con Buscador de Local por Producto (ProductStoreSelect) */
+.product-store-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.product-store-select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  max-width: 165px;
+}
+
+.product-store-select-wrap.is-compact .product-store-select-btn {
+  padding: 2px 7px;
+  font-size: 11.5px;
+  max-width: 145px;
+}
+
+.product-store-select-btn:hover,
+.product-store-select-wrap.is-open .product-store-select-btn {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.product-store-select-icon {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.product-store-select-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.product-store-select-caret {
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.product-store-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 1200;
+  width: 225px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 8px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preview-right .product-store-popover {
+  left: auto;
+  right: 0;
+}
+
+.product-store-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.product-store-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.product-store-search-input {
+  width: 100%;
+  padding: 6px 8px 6px 26px !important;
+  font-size: 12.5px !important;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-main);
+  outline: none;
+}
+
+.product-store-search-input:focus {
+  border-color: var(--primary);
+}
+
+.product-store-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+
+.product-store-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.product-store-option:hover,
+.product-store-option.is-highlighted {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.product-store-option.is-current {
+  background: rgba(29, 78, 216, 0.08);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.product-store-option.is-create-new {
+  border-top: 1px dashed var(--border);
+  margin-top: 2px;
+  padding-top: 7px;
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.product-store-option .opt-pin {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.product-store-option .opt-name {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.product-store-option .opt-check {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+/* Alineación uniforme de filas de productos (.item-row) */
+.items-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+}
+
+.item-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.item-left .item-sku-code {
+  min-width: 48px;
+}
+
+.item-left .item-name {
+  min-width: 120px;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+/* Layout dividido amplio (55% Lista / 45% Mapa de HOY) aprovechando todo el ancho */
+.list-workspace-split {
+  display: block;
+  width: 100%;
+}
+
+.list-workspace-split.has-today-route {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (min-width: 1040px) {
+  .list-workspace-split.has-today-route {
+    grid-template-columns: minmax(0, 56%) minmax(400px, 44%);
+  }
+
+  .list-workspace-split.has-today-route:has(.today-side-panel-collapsed) {
+    grid-template-columns: minmax(0, 1fr) 52px;
+  }
+}
+
+@media (min-width: 1440px) {
+  .list-workspace-split.has-today-route {
+    grid-template-columns: minmax(0, 54%) minmax(460px, 46%);
+  }
+}
+
+.list-workspace-main {
+  min-width: 0;
+  width: 100%;
+}
+
