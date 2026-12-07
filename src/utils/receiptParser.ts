@@ -286,7 +286,7 @@ export async function processReceiptImage(
   onProgress?.('Optimizando imagen del ticket...');
   const [{ dataUrl, mimeType }, { dataUrl: thumbnailDataUrl }] = await Promise.all([
     resizeImageFile(file, 1400, 0.84),
-    resizeImageFile(file, 320, 0.65),
+    resizeImageFile(file, 200, 0.55),
   ]);
 
   // 1. Try server-side Gemini Vision API first

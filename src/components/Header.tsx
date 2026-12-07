@@ -19,7 +19,7 @@ interface HeaderProps {
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({
+export const Header: React.FC<HeaderProps> = React.memo(({
   isOnline,
   theme,
   onToggleTheme,
@@ -53,7 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-live="polite"
               >
                 <span className="badge-dot"></span>
-                <span className="badge-text">{isOnline ? 'Online' : 'Offline'}</span>
+                <span className="badge-text">{isOnline ? 'En línea' : 'Sin conexión'}</span>
               </div>
             </div>
             <p className="brand-subtitle">
@@ -173,4 +173,6 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
     </header>
   );
-};
+});
+
+Header.displayName = 'Header';

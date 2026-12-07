@@ -51,7 +51,7 @@ class RootErrorBoundary extends React.Component<
           <h2 style={{ margin: '0 0 8px', color: '#0f172a' }}>
             Actualizando estructura de datos
           </h2>
-          <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#64748b' }}>
+          <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#475569' }}>
             Se detectó un formato antiguo en la caché del navegador ({this.state.errorMessage}).
           </p>
           <button

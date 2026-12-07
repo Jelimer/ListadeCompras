@@ -82,43 +82,43 @@ export function detectDuplicateGroups(items: ShoppingItem[]): DuplicateGroup[] {
   }
 
   // 3. Agrupamiento por alta similitud (ej: "Leche" y "Leche descremada", o distancia de edición mínima)
-  const remaining = items.filter((it) => !processedIds.has(it.id));
+  const normalizedRemaining = items
+    .filter((it) => !processedIds.has(it.id))
+    .map((item) => {
+      const norm = normalizeProductName(item.name);
+      const spaceIdx = norm.indexOf(' ');
+      const firstWord = spaceIdx === -1 ? norm : norm.slice(0, spaceIdx);
+      return { item, norm, firstWord };
+    })
+    .filter((entry) => entry.norm.length >= 4);
+
   const similarHandled = new Set<string>();
 
-  for (let i = 0; i < remaining.length; i++) {
-    const itemA = remaining[i];
-    if (similarHandled.has(itemA.id)) continue;
+  for (let i = 0; i < normalizedRemaining.length; i++) {
+    const entryA = normalizedRemaining[i];
+    if (similarHandled.has(entryA.item.id)) continue;
 
-    const normA = normalizeProductName(itemA.name);
-    if (normA.length < 4) continue;
+    const similarItems: ShoppingItem[] = [entryA.item];
 
-    const similarItems: ShoppingItem[] = [itemA];
-
-    for (let j = i + 1; j < remaining.length; j++) {
-      const itemB = remaining[j];
-      if (similarHandled.has(itemB.id)) continue;
-
-      const normB = normalizeProductName(itemB.name);
-      if (normB.length < 4) continue;
+    for (let j = i + 1; j < normalizedRemaining.length; j++) {
+      const entryB = normalizedRemaining[j];
+      if (similarHandled.has(entryB.item.id)) continue;
 
       // Coincidencia por prefijo amplio (ej: "carne picada especial" vs "carne picada")
-      const wordsA = normA.split(' ');
-      const wordsB = normB.split(' ');
-      const firstWordA = wordsA[0];
-      const firstWordB = wordsB[0];
-
-      const isSub = (normA.includes(normB) || normB.includes(normA)) && firstWordA === firstWordB;
+      const isSub =
+        entryA.firstWord === entryB.firstWord &&
+        (entryA.norm.includes(entryB.norm) || entryB.norm.includes(entryA.norm));
       if (isSub) {
-        similarItems.push(itemB);
-        similarHandled.add(itemB.id);
+        similarItems.push(entryB.item);
+        similarHandled.add(entryB.item.id);
       }
     }
 
     if (similarItems.length > 1) {
-      similarHandled.add(itemA.id);
+      similarHandled.add(entryA.item.id);
       groups.push({
-        id: `sim_${itemA.id}`,
-        representativeName: itemA.name,
+        id: `sim_${entryA.item.id}`,
+        representativeName: entryA.item.name,
         items: similarItems,
         reason: 'similar_name',
         reasonLabel: 'Nombres similares / variaciones',

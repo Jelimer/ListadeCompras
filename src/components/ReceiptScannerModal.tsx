@@ -1,4 +1,6 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
+import '../styles/shared-tables.css';
+import '../styles/ReceiptScannerModal.css';
 import {
   X,
   Camera,
@@ -22,6 +24,7 @@ import { ShoppingItem, ReceiptLineItem, PurchaseReceipt } from '../types';
 import { processReceiptImage, findMatchingShoppingItem } from '../utils/receiptParser';
 import { formatMoney, formatNumber, parseLocaleNumber } from '../utils/formatters';
 import { formatSkuCode } from '../utils/storage';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ReceiptScannerModalProps {
   isOpen: boolean;
@@ -55,8 +58,6 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
   onUpdateReceipt,
   onDeleteReceipt,
 }) => {
-  if (!isOpen) return null;
-
   const [activeTab, setActiveTab] = useState<'scan' | 'history'>('scan');
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
@@ -80,11 +81,40 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const modalCardRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  previewUrlRef.current = previewUrl;
 
   // Sorted catalog of user's existing items for manual linking (#001, #002...)
   const sortedCatalogItems = useMemo(() => {
     return [...items].sort((a, b) => (a.seqNumber || 9999) - (b.seqNumber || 9999));
   }, [items]);
+
+  // Limpieza de Object URL para evitar fugas de memoria
+  useEffect(() => {
+    return () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
+
+  const handleRequestClose = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreviewUrl(null);
+    onClose();
+  }, [onClose]);
+
+  useModalAccessibility({
+    isOpen,
+    onClose: handleRequestClose,
+    containerRef: modalCardRef,
+    initialFocusRef: closeBtnRef,
+  });
 
   const handleFileSelect = async (file: File | undefined) => {
     if (!file) return;
@@ -92,6 +122,9 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
     setIsProcessing(true);
     setStatusMessage('Leyendo imagen del ticket...');
 
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
     const objectUrl = URL.createObjectURL(file);
     setPreviewUrl(objectUrl);
 
@@ -235,6 +268,8 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
     return lineItems.filter((r) => r.included && r.name.trim().length > 0);
   }, [lineItems]);
 
+  if (!isOpen) return null;
+
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     if (validIncludedItems.length === 0) return;
@@ -252,6 +287,9 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
 
     setHasParsedData(false);
     setLineItems([]);
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+    }
     setPreviewUrl(null);
     onClose();
   };
@@ -319,18 +357,24 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Escáner y seguimiento de tickets de compra"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          handleRequestClose();
+        }
+      }}
     >
-      <div className="modal-card receipt-modal-card">
+      <div className="modal-card receipt-modal-card" ref={modalCardRef} tabIndex={-1}>
         <div className="modal-header">
           <div className="modal-title-wrap">
             <Receipt size={20} aria-hidden="true" />
             <h3>Tickets de Compra y Seguimiento con Fechas</h3>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             className="modal-close-btn"
             aria-label="Cerrar ventana"
-            onClick={onClose}
+            onClick={handleRequestClose}
           >
             <X size={20} aria-hidden="true" />
           </button>
@@ -402,9 +446,22 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
 
                 {isProcessing ? (
                   <div className="receipt-processing-box">
-                    <Loader2 size={32} className="spin" aria-hidden="true" />
-                    <strong>{statusMessage || 'Procesando foto del ticket...'}</strong>
-                    <span>Extrayendo comercio, fecha, productos y precios unitarios</span>
+                    {previewUrl && (
+                      <div className="receipt-scanning-viewport" aria-hidden="true">
+                        <img
+                          src={previewUrl}
+                          alt="Escaneando ticket de compra"
+                          className="receipt-scanning-img"
+                        />
+                        <div className="scanner-laser-glow" />
+                        <div className="scanner-laser-line" />
+                      </div>
+                    )}
+                    <div className="receipt-processing-status">
+                      <Loader2 size={26} className="spin" aria-hidden="true" />
+                      <strong>{statusMessage || 'Procesando foto del ticket...'}</strong>
+                      <span>Extrayendo comercio, fecha, productos y precios unitarios</span>
+                    </div>
                   </div>
                 ) : (
                   <div className="receipt-upload-actions">
@@ -1002,7 +1059,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="btn btn-sm btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-sm btn-secondary" onClick={handleRequestClose}>
             Cerrar
           </button>
         </div>

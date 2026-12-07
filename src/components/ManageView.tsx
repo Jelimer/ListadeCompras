@@ -1,4 +1,5 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue, useRef, useCallback } from 'react';
+import '../styles/ManageView.css';
 import {
   Package,
   Store,
@@ -21,13 +22,16 @@ import {
   Building2,
   ExternalLink,
   Hash,
+  History,
 } from 'lucide-react';
 import { ShoppingItem, StoredStoreCoordinate } from '../types';
 import { getCategoryIcon } from '../utils/categoryIcons';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import {
   formatSkuCode,
   loadStoredCoordinates,
   removeStoreCoordinate,
+  normalizeStoreKey,
   parseSeqFromSku,
   hasSkuGaps,
 } from '../utils/storage';
@@ -41,6 +45,8 @@ import {
 
 interface ManageViewProps {
   items: ShoppingItem[];
+  duplicateGroups?: DuplicateGroup[];
+  coordsRevision?: number;
   onUpdateItem: (id: string, updates: Partial<ShoppingItem>) => void;
   onDeleteItem: (id: string) => void;
   onAddItem: (item: Omit<ShoppingItem, 'id' | 'timestamp' | 'updatedAt'>) => void;
@@ -49,11 +55,14 @@ interface ManageViewProps {
   onRenameStore: (oldStoreName: string, newStoreName: string) => void;
   onMergeStores: (sourceStoreName: string, targetStoreName: string) => void;
   onEditStoreLocation: (storeName: string) => void;
+  onOpenPriceHistory?: (item: ShoppingItem) => void;
   theme: 'light' | 'dark';
 }
 
-export const ManageView: React.FC<ManageViewProps> = ({
+export const ManageView: React.FC<ManageViewProps> = React.memo(({
   items,
+  duplicateGroups: duplicateGroupsProp,
+  coordsRevision = 0,
   onUpdateItem,
   onDeleteItem,
   onAddItem,
@@ -62,11 +71,13 @@ export const ManageView: React.FC<ManageViewProps> = ({
   onRenameStore,
   onMergeStores,
   onEditStoreLocation,
+  onOpenPriceHistory,
 }) => {
   const [activeTab, setActiveTab] = useState<'products' | 'stores'>('products');
 
   // Filtros de Productos
   const [productSearch, setProductSearch] = useState('');
+  const deferredProductSearch = useDeferredValue(productSearch);
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [storeFilter, setStoreFilter] = useState('ALL');
   const [onlyDuplicates, setOnlyDuplicates] = useState(false);
@@ -104,6 +115,7 @@ export const ManageView: React.FC<ManageViewProps> = ({
 
   // Filtros y Estados de Locales / Comercios
   const [storeSearch, setStoreSearch] = useState('');
+  const deferredStoreSearch = useDeferredValue(storeSearch);
   const [onlyWithoutLocation, setOnlyWithoutLocation] = useState(false);
   const [expandedStoreProducts, setExpandedStoreProducts] = useState<Set<string>>(new Set());
 
@@ -116,7 +128,57 @@ export const ManageView: React.FC<ManageViewProps> = ({
   const [mergingStoreTarget, setMergingStoreTarget] = useState<string>('');
 
   // Coordenadas guardadas en localStorage
-  const storedCoords = useMemo(() => loadStoredCoordinates(), [items]);
+  const [storedCoords, setStoredCoords] = useState<Record<string, StoredStoreCoordinate>>(() =>
+    loadStoredCoordinates()
+  );
+
+  useEffect(() => {
+    setStoredCoords(loadStoredCoordinates());
+  }, [items, coordsRevision]);
+
+  // Diálogo de confirmación accesible no bloqueante
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    cancelLabel?: string;
+    isDanger?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
+
+  const mergeModalRef = useRef<HTMLDivElement | null>(null);
+  const renameStoreModalRef = useRef<HTMLDivElement | null>(null);
+  const mergeStoresModalRef = useRef<HTMLDivElement | null>(null);
+  const confirmModalRef = useRef<HTMLDivElement | null>(null);
+
+  const closeMergeModal = useCallback(() => setMergeModalGroup(null), []);
+  const closeRenameStoreModal = useCallback(() => setRenamingStore(null), []);
+  const closeMergeStoresModal = useCallback(() => setMergingStoreSource(null), []);
+  const closeConfirmDialog = useCallback(() => setConfirmDialog(null), []);
+
+  useModalAccessibility({
+    isOpen: Boolean(mergeModalGroup),
+    onClose: closeMergeModal,
+    containerRef: mergeModalRef,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(renamingStore),
+    onClose: closeRenameStoreModal,
+    containerRef: renameStoreModalRef,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(mergingStoreSource),
+    onClose: closeMergeStoresModal,
+    containerRef: mergeStoresModalRef,
+  });
+
+  useModalAccessibility({
+    isOpen: Boolean(confirmDialog),
+    onClose: closeConfirmDialog,
+    containerRef: confirmModalRef,
+  });
 
   // Lista de comercios detectados
   const distinctStores = useMemo(() => {
@@ -148,17 +210,49 @@ export const ManageView: React.FC<ManageViewProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [items]);
 
-  // Detección de duplicados
-  const duplicateGroups = useMemo(() => detectDuplicateGroups(items), [items]);
+  // Detección de duplicados (reutiliza cálculo compartido de App si está disponible)
+  const computedDuplicateGroups = useMemo(
+    () => (duplicateGroupsProp ? duplicateGroupsProp : detectDuplicateGroups(items)),
+    [duplicateGroupsProp, items]
+  );
+  const duplicateGroups = computedDuplicateGroups;
   const duplicateItemIds = useMemo(() => {
     const ids = new Set<string>();
     duplicateGroups.forEach((g) => g.items.forEach((it) => ids.add(it.id)));
     return ids;
   }, [duplicateGroups]);
 
+  // Preagrupamiento O(N) de productos por comercio
+  const itemsByStoreMap = useMemo(() => {
+    const map = new Map<string, ShoppingItem[]>();
+    for (const it of items) {
+      const key = ((it.location && it.location.trim()) || 'General').toLowerCase();
+      const list = map.get(key);
+      if (list) {
+        list.push(it);
+      } else {
+        map.set(key, [it]);
+      }
+    }
+    return map;
+  }, [items]);
+
+  const { storesWithLocationCount, storesWithoutLocationCount } = useMemo(() => {
+    let withLoc = 0;
+    let withoutLoc = 0;
+    for (const s of distinctStores) {
+      if (storedCoords[normalizeStoreKey(s.name)]?.lat) {
+        withLoc++;
+      } else {
+        withoutLoc++;
+      }
+    }
+    return { storesWithLocationCount: withLoc, storesWithoutLocationCount: withoutLoc };
+  }, [distinctStores, storedCoords]);
+
   // Productos filtrados
   const filteredItems = useMemo(() => {
-    const q = productSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const q = deferredProductSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const skuQ = q.replace(/^#/, '');
 
     return items.filter((it, idx) => {
@@ -187,7 +281,7 @@ export const ManageView: React.FC<ManageViewProps> = ({
         cat.includes(q)
       );
     });
-  }, [items, productSearch, categoryFilter, storeFilter, onlyDuplicates, duplicateItemIds]);
+  }, [items, deferredProductSearch, categoryFilter, storeFilter, onlyDuplicates, duplicateItemIds]);
 
   // Productos ordenados y filtrados
   const sortedAndFilteredItems = useMemo(() => {
@@ -214,9 +308,9 @@ export const ManageView: React.FC<ManageViewProps> = ({
 
   // Comercios filtrados
   const filteredStores = useMemo(() => {
-    const q = storeSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const q = deferredStoreSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     return distinctStores.filter((st) => {
-      const coord = storedCoords[st.name.toLowerCase().trim()];
+      const coord = storedCoords[normalizeStoreKey(st.name)];
       const hasCoord = Boolean(coord && coord.lat && coord.lng);
       if (onlyWithoutLocation && hasCoord) {
         return false;
@@ -226,7 +320,7 @@ export const ManageView: React.FC<ManageViewProps> = ({
       const matchAddr = coord?.address?.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q);
       return matchName || matchAddr;
     });
-  }, [distinctStores, storeSearch, onlyWithoutLocation, storedCoords]);
+  }, [distinctStores, deferredStoreSearch, onlyWithoutLocation, storedCoords]);
 
   // Manejo de edición inline
   const startEditItem = (item: ShoppingItem) => {
@@ -375,6 +469,12 @@ export const ManageView: React.FC<ManageViewProps> = ({
               role="button"
               tabIndex={0}
               onClick={() => setOnlyDuplicates(!onlyDuplicates)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOnlyDuplicates((prev) => !prev);
+                }
+              }}
               title="Haga clic para filtrar solo duplicados"
             >
               <div className="metric-header-flex">
@@ -480,13 +580,16 @@ export const ManageView: React.FC<ManageViewProps> = ({
                               className="btn-action-icon btn-delete"
                               title={`Eliminar este producto individualmente (${it.skuCode || ''} "${it.name}")`}
                               onClick={() => {
-                                if (
-                                  window.confirm(
-                                    `¿Seguro que deseas eliminar individualmente "${it.name}" (${it.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`
-                                  )
-                                ) {
-                                  onDeleteItem(it.id);
-                                }
+                                setConfirmDialog({
+                                  title: 'Eliminar producto duplicado',
+                                  message: `¿Seguro que deseas eliminar individualmente "${it.name}" (${it.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`,
+                                  confirmLabel: 'Eliminar',
+                                  isDanger: true,
+                                  onConfirm: () => {
+                                    onDeleteItem(it.id);
+                                    setConfirmDialog(null);
+                                  },
+                                });
                               }}
                             >
                               <Trash2 size={15} />
@@ -571,13 +674,15 @@ export const ManageView: React.FC<ManageViewProps> = ({
                   type="button"
                   className={`btn btn-sm ${gapsDetected ? 'btn-warning-glow' : 'btn-secondary'} btn-recompact-skus`}
                   onClick={() => {
-                    if (
-                      window.confirm(
-                        `¿Renumerar los ${items.length} productos consecutivamente (#001 a #${String(items.length).padStart(3, '0')})?\n\nEsto moverá y cerrará automáticamente cualquier hueco de IDs eliminados.`
-                      )
-                    ) {
-                      onRecompactSkus();
-                    }
+                    setConfirmDialog({
+                      title: 'Renumerar productos',
+                      message: `¿Renumerar los ${items.length} productos consecutivamente (#001 a #${String(items.length).padStart(3, '0')})?\n\nEsto moverá y cerrará automáticamente cualquier hueco de IDs eliminados.`,
+                      confirmLabel: 'Renumerar',
+                      onConfirm: () => {
+                        onRecompactSkus();
+                        setConfirmDialog(null);
+                      },
+                    });
                   }}
                   title="Cierra huecos y renumera todos los productos de 1 a N"
                 >
@@ -603,6 +708,12 @@ export const ManageView: React.FC<ManageViewProps> = ({
                   <div
                     className={`col-sku sortable-col ${sortField === 'id' ? 'is-sorted' : ''}`}
                     onClick={() => handleSort('id')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSort('id');
+                      }
+                    }}
                     role="button"
                     tabIndex={0}
                     title="Ordenar por #ID numérico (clic para alternar ascendente/descendente)"
@@ -613,6 +724,12 @@ export const ManageView: React.FC<ManageViewProps> = ({
                   <div
                     className={`col-product sortable-col ${sortField === 'name' ? 'is-sorted' : ''}`}
                     onClick={() => handleSort('name')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSort('name');
+                      }
+                    }}
                     role="button"
                     tabIndex={0}
                     title="Ordenar alfabéticamente por producto"
@@ -623,6 +740,12 @@ export const ManageView: React.FC<ManageViewProps> = ({
                   <div
                     className={`col-cat sortable-col ${sortField === 'category' ? 'is-sorted' : ''}`}
                     onClick={() => handleSort('category')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSort('category');
+                      }
+                    }}
                     role="button"
                     tabIndex={0}
                     title="Ordenar por categoría"
@@ -633,6 +756,12 @@ export const ManageView: React.FC<ManageViewProps> = ({
                   <div
                     className={`col-loc sortable-col ${sortField === 'location' ? 'is-sorted' : ''}`}
                     onClick={() => handleSort('location')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSort('location');
+                      }
+                    }}
                     role="button"
                     tabIndex={0}
                     title="Ordenar por local"
@@ -643,6 +772,12 @@ export const ManageView: React.FC<ManageViewProps> = ({
                   <div
                     className={`col-pricing sortable-col ${sortField === 'price' ? 'is-sorted' : ''}`}
                     onClick={() => handleSort('price')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSort('price');
+                      }
+                    }}
                     role="button"
                     tabIndex={0}
                     title="Ordenar por precio"
@@ -804,10 +939,23 @@ export const ManageView: React.FC<ManageViewProps> = ({
                       </div>
 
                       <div className="col-actions">
+                        {item.purchaseHistory && item.purchaseHistory.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn-action-icon"
+                            title={`Ver historial de precios (${item.purchaseHistory.length} compras)`}
+                            aria-label={`Ver historial de precios de ${item.name}`}
+                            disabled={!onOpenPriceHistory}
+                            onClick={() => onOpenPriceHistory?.(item)}
+                          >
+                            <History size={15} />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-action-icon"
                           title="Editar producto"
+                          aria-label={`Editar ${item.name}`}
                           onClick={() => startEditItem(item)}
                         >
                           <Edit2 size={15} />
@@ -816,14 +964,18 @@ export const ManageView: React.FC<ManageViewProps> = ({
                           type="button"
                           className="btn-action-icon btn-delete"
                           title="Eliminar producto"
+                          aria-label={`Eliminar ${item.name}`}
                           onClick={() => {
-                            if (
-                              window.confirm(
-                                `¿Seguro que deseas eliminar "${item.name}" (${item.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`
-                              )
-                            ) {
-                              onDeleteItem(item.id);
-                            }
+                            setConfirmDialog({
+                              title: 'Eliminar producto',
+                              message: `¿Seguro que deseas eliminar "${item.name}" (${item.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`,
+                              confirmLabel: 'Eliminar',
+                              isDanger: true,
+                              onConfirm: () => {
+                                onDeleteItem(item.id);
+                                setConfirmDialog(null);
+                              },
+                            });
                           }}
                         >
                           <Trash2 size={15} />
@@ -854,11 +1006,7 @@ export const ManageView: React.FC<ManageViewProps> = ({
             <div className="manage-metric-card card-success">
               <span className="metric-label">Con Ubicación GPS</span>
               <span className="metric-value tabular-nums text-success">
-                {
-                  distinctStores.filter(
-                    (s) => storedCoords[s.name.toLowerCase().trim()]?.lat
-                  ).length
-                }
+                {storesWithLocationCount}
               </span>
               <small className="metric-sub">posicionados en mapa</small>
             </div>
@@ -868,15 +1016,17 @@ export const ManageView: React.FC<ManageViewProps> = ({
               role="button"
               tabIndex={0}
               onClick={() => setOnlyWithoutLocation(!onlyWithoutLocation)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOnlyWithoutLocation((prev) => !prev);
+                }
+              }}
               title="Haga clic para filtrar comercios sin ubicación"
             >
               <span className="metric-label">Sin Ubicación en Mapa</span>
               <span className="metric-value tabular-nums text-warning">
-                {
-                  distinctStores.filter(
-                    (s) => !storedCoords[s.name.toLowerCase().trim()]?.lat
-                  ).length
-                }
+                {storesWithoutLocationCount}
               </span>
               <small className="metric-sub">
                 {onlyWithoutLocation ? 'Filtro activo (clic para ver todos)' : 'clic para ubicar en mapa'}
@@ -917,12 +1067,10 @@ export const ManageView: React.FC<ManageViewProps> = ({
               </div>
             ) : (
               filteredStores.map((st) => {
-                const coord = storedCoords[st.name.toLowerCase().trim()];
+                const coord = storedCoords[normalizeStoreKey(st.name)];
                 const hasLocation = Boolean(coord && coord.lat && coord.lng);
                 const isExpanded = expandedStoreProducts.has(st.name);
-                const storeProducts = items.filter(
-                  (i) => (i.location || 'General').toLowerCase() === st.name.toLowerCase()
-                );
+                const storeProducts = itemsByStoreMap.get(st.name.toLowerCase()) || [];
 
                 return (
                   <div key={st.name} className="store-manage-card">
@@ -981,10 +1129,17 @@ export const ManageView: React.FC<ManageViewProps> = ({
                           className="btn btn-sm btn-outline-danger"
                           title="Quitar ubicación guardada de este comercio"
                           onClick={() => {
-                            if (window.confirm(`¿Quitar coordenadas guardadas de "${st.name}"?`)) {
-                              removeStoreCoordinate(st.name);
-                              window.location.reload();
-                            }
+                            setConfirmDialog({
+                              title: 'Quitar ubicación',
+                              message: `¿Quitar coordenadas guardadas de "${st.name}"?`,
+                              confirmLabel: 'Quitar ubicación',
+                              isDanger: true,
+                              onConfirm: () => {
+                                removeStoreCoordinate(st.name);
+                                setStoredCoords(loadStoredCoordinates());
+                                setConfirmDialog(null);
+                              },
+                            });
                           }}
                         >
                           <Trash2 size={13} />
@@ -1058,19 +1213,31 @@ export const ManageView: React.FC<ManageViewProps> = ({
           MODAL DE FUSIÓN DE PRODUCTOS DUPLICADOS
           ==================================================================== */}
       {mergeModalGroup && (
-        <div className="manage-modal-backdrop" onClick={() => setMergeModalGroup(null)}>
-          <div className="manage-modal-card" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="manage-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-merge-products-title"
+          onClick={() => setMergeModalGroup(null)}
+        >
+          <div
+            ref={mergeModalRef}
+            tabIndex={-1}
+            className="manage-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="manage-modal-header">
               <div className="modal-title-flex">
-                <GitMerge size={18} className="text-primary" />
-                <h3>Fusionar Productos Duplicados</h3>
+                <GitMerge size={18} className="text-primary" aria-hidden="true" />
+                <h3 id="modal-merge-products-title">Fusionar Productos Duplicados</h3>
               </div>
               <button
                 type="button"
                 className="btn-modal-close"
+                aria-label="Cerrar ventana"
                 onClick={() => setMergeModalGroup(null)}
               >
-                <X size={18} />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 
@@ -1109,22 +1276,25 @@ export const ManageView: React.FC<ManageViewProps> = ({
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              if (
-                                window.confirm(
-                                  `¿Eliminar individualmente el duplicado "${it.name}" (${it.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`
-                                )
-                              ) {
-                                onDeleteItem(it.id);
-                                if (mergeModalGroup.items.length <= 2) {
-                                  setMergeModalGroup(null);
-                                } else {
-                                  const nextItems = mergeModalGroup.items.filter((x) => x.id !== it.id);
-                                  setMergeModalGroup({ ...mergeModalGroup, items: nextItems });
-                                  if (mergePrimaryId === it.id) {
-                                    setMergePrimaryId(nextItems[0]?.id || null);
+                              setConfirmDialog({
+                                title: 'Eliminar duplicado',
+                                message: `¿Eliminar individualmente el duplicado "${it.name}" (${it.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`,
+                                confirmLabel: 'Eliminar',
+                                isDanger: true,
+                                onConfirm: () => {
+                                  onDeleteItem(it.id);
+                                  if (mergeModalGroup.items.length <= 2) {
+                                    setMergeModalGroup(null);
+                                  } else {
+                                    const nextItems = mergeModalGroup.items.filter((x) => x.id !== it.id);
+                                    setMergeModalGroup({ ...mergeModalGroup, items: nextItems });
+                                    if (mergePrimaryId === it.id) {
+                                      setMergePrimaryId(nextItems[0]?.id || null);
+                                    }
                                   }
-                                }
-                              }
+                                  setConfirmDialog(null);
+                                },
+                              });
                             }}
                           >
                             <Trash2 size={14} />
@@ -1169,19 +1339,31 @@ export const ManageView: React.FC<ManageViewProps> = ({
           MODAL DE RENOMBRAR COMERCIO
           ==================================================================== */}
       {renamingStore && (
-        <div className="manage-modal-backdrop" onClick={() => setRenamingStore(null)}>
-          <div className="manage-modal-card" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="manage-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-rename-store-title"
+          onClick={() => setRenamingStore(null)}
+        >
+          <div
+            ref={renameStoreModalRef}
+            tabIndex={-1}
+            className="manage-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="manage-modal-header">
               <div className="modal-title-flex">
-                <Edit2 size={18} className="text-primary" />
-                <h3>Renombrar Comercio</h3>
+                <Edit2 size={18} className="text-primary" aria-hidden="true" />
+                <h3 id="modal-rename-store-title">Renombrar Comercio</h3>
               </div>
               <button
                 type="button"
                 className="btn-modal-close"
+                aria-label="Cerrar ventana"
                 onClick={() => setRenamingStore(null)}
               >
-                <X size={18} />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 
@@ -1233,19 +1415,31 @@ export const ManageView: React.FC<ManageViewProps> = ({
           MODAL DE FUSIONAR COMERCIOS
           ==================================================================== */}
       {mergingStoreSource && (
-        <div className="manage-modal-backdrop" onClick={() => setMergingStoreSource(null)}>
-          <div className="manage-modal-card" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="manage-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-merge-stores-title"
+          onClick={() => setMergingStoreSource(null)}
+        >
+          <div
+            ref={mergeStoresModalRef}
+            tabIndex={-1}
+            className="manage-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="manage-modal-header">
               <div className="modal-title-flex">
-                <GitMerge size={18} className="text-primary" />
-                <h3>Fusionar Comercios</h3>
+                <GitMerge size={18} className="text-primary" aria-hidden="true" />
+                <h3 id="modal-merge-stores-title">Fusionar Comercios</h3>
               </div>
               <button
                 type="button"
                 className="btn-modal-close"
+                aria-label="Cerrar ventana"
                 onClick={() => setMergingStoreSource(null)}
               >
-                <X size={18} />
+                <X size={18} aria-hidden="true" />
               </button>
             </div>
 
@@ -1295,6 +1489,63 @@ export const ManageView: React.FC<ManageViewProps> = ({
           </div>
         </div>
       )}
+      {/* Diálogo de Confirmación Accesible (Reemplazo de window.confirm) */}
+      {confirmDialog && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-confirm-dialog-title"
+          aria-describedby="modal-confirm-dialog-desc"
+          style={{ zIndex: 10000 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmDialog(null);
+          }}
+        >
+          <div ref={confirmModalRef} tabIndex={-1} className="modal-card" style={{ maxWidth: '440px' }}>
+            <div className="modal-header">
+              <div className="modal-title-wrap">
+                {confirmDialog.isDanger ? (
+                  <AlertTriangle size={20} className="text-danger" aria-hidden="true" />
+                ) : (
+                  <Check size={20} className="text-primary" aria-hidden="true" />
+                )}
+                <h3 id="modal-confirm-dialog-title">{confirmDialog.title}</h3>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Cerrar ventana"
+                onClick={() => setConfirmDialog(null)}
+              >
+                <X size={20} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p id="modal-confirm-dialog-desc" style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: '14px', lineHeight: '1.5' }}>
+                {confirmDialog.message}
+              </p>
+            </div>
+            <div className="modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setConfirmDialog(null)}
+              >
+                {confirmDialog.cancelLabel || 'Cancelar'}
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${confirmDialog.isDanger ? 'btn-danger' : 'btn-primary'}`}
+                onClick={confirmDialog.onConfirm}
+              >
+                {confirmDialog.confirmLabel || 'Aceptar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
-};
+});
+ManageView.displayName = 'ManageView';

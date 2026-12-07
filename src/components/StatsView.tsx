@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import * as echarts from 'echarts/core';
+import '../styles/shared-tables.css';
+import '../styles/StatsView.css';
+import { use, init } from 'echarts/core';
 import { BarChart, PieChart } from 'echarts/charts';
 import {
   TitleComponent,
@@ -10,7 +12,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers';
 import type { EChartsType, EChartsCoreOption } from 'echarts/core';
 
-echarts.use([
+use([
   BarChart,
   PieChart,
   TitleComponent,
@@ -35,9 +37,12 @@ import {
   Camera,
   RotateCcw,
   Calendar,
+  TrendingDown,
+  History,
 } from 'lucide-react';
 import { ShoppingItem, FinancialMetrics, PurchaseReceipt } from '../types';
 import { calculateDetailedAnalytics } from '../utils/analytics';
+import { computePriceTrend } from '../utils/priceInsights';
 import { formatMoney, formatCurrency, formatNumber, parseLocaleNumber } from '../utils/formatters';
 
 interface StatsViewProps {
@@ -51,10 +56,11 @@ interface StatsViewProps {
   receipts?: PurchaseReceipt[];
   onOpenReceiptScanner?: () => void;
   onDeleteReceipt?: (receiptId: string) => void;
+  onOpenPriceHistory?: (item: ShoppingItem) => void;
   theme: 'light' | 'dark';
 }
 
-export const StatsView: React.FC<StatsViewProps> = ({
+export const StatsView: React.FC<StatsViewProps> = React.memo(({
   items,
   budget,
   onBudgetChange,
@@ -64,6 +70,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
   receipts = [],
   onOpenReceiptScanner,
   onDeleteReceipt,
+  onOpenPriceHistory,
   theme,
 }) => {
   // Interactive chart controls
@@ -92,11 +99,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
 
   const mainChartRef = useRef<HTMLDivElement | null>(null);
   const mainChartInstance = useRef<EChartsType | null>(null);
-  const mainThemeRef = useRef<'light' | 'dark'>(theme);
 
   const donutChartRef = useRef<HTMLDivElement | null>(null);
   const donutChartInstance = useRef<EChartsType | null>(null);
-  const donutThemeRef = useRef<'light' | 'dark'>(theme);
 
   const analytics = useMemo(
     () => calculateDetailedAnalytics(items, budget),
@@ -107,21 +112,16 @@ export const StatsView: React.FC<StatsViewProps> = ({
   useEffect(() => {
     if (!mainChartRef.current) return;
 
-    if (!mainChartInstance.current || mainThemeRef.current !== theme) {
-      if (mainChartInstance.current) {
-        mainChartInstance.current.dispose();
-      }
-      mainChartInstance.current = echarts.init(
-        mainChartRef.current,
-        theme === 'dark' ? 'dark' : undefined
-      );
-      mainThemeRef.current = theme;
+    if (!mainChartInstance.current) {
+      mainChartInstance.current = init(mainChartRef.current);
     }
 
     const isDark = theme === 'dark';
     const textColor = isDark ? '#f8fafc' : '#0f172a';
-    const mutedColor = isDark ? '#94a3b8' : '#64748b';
+    const mutedColor = isDark ? '#94a3b8' : '#475569';
     const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const tooltipBg = isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? '#334155' : '#cbd5e1';
 
     const sourceData =
       groupBy === 'store' ? analytics.storeBreakdown : analytics.categoryBreakdown;
@@ -171,6 +171,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
+        backgroundColor: tooltipBg,
+        borderColor: tooltipBorder,
+        textStyle: { color: textColor },
         formatter: (params: any) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const groupName = params[0].axisValueLabel;
@@ -271,20 +274,15 @@ export const StatsView: React.FC<StatsViewProps> = ({
   useEffect(() => {
     if (!donutChartRef.current) return;
 
-    if (!donutChartInstance.current || donutThemeRef.current !== theme) {
-      if (donutChartInstance.current) {
-        donutChartInstance.current.dispose();
-      }
-      donutChartInstance.current = echarts.init(
-        donutChartRef.current,
-        theme === 'dark' ? 'dark' : undefined
-      );
-      donutThemeRef.current = theme;
+    if (!donutChartInstance.current) {
+      donutChartInstance.current = init(donutChartRef.current);
     }
 
     const isDark = theme === 'dark';
     const textColor = isDark ? '#f8fafc' : '#0f172a';
-    const mutedColor = isDark ? '#94a3b8' : '#64748b';
+    const mutedColor = isDark ? '#94a3b8' : '#475569';
+    const tooltipBg = isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? '#334155' : '#cbd5e1';
 
     const hasSpend = analytics.totalOverall > 0 || analytics.budget > 0;
     if (!hasSpend && analytics.totalProducts === 0) {
@@ -321,7 +319,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
         donutData.push({
           value: Math.max(0, Math.round((analytics.budget - analytics.totalOverall) * 100) / 100),
           name: 'Presupuesto Libre ($)',
-          itemStyle: { color: isDark ? '#1e293b' : '#cbd5e1' },
+          itemStyle: { color: isDark ? '#334155' : '#cbd5e1' },
         });
       }
     } else {
@@ -341,6 +339,9 @@ export const StatsView: React.FC<StatsViewProps> = ({
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'item',
+        backgroundColor: tooltipBg,
+        borderColor: tooltipBorder,
+        textStyle: { color: textColor },
         formatter: (p: any) => {
           const isMoney = String(p.name).includes('$');
           const valStr = isMoney ? formatMoney(p.value) : `${formatNumber(p.value, 0)} art.`;
@@ -383,15 +384,51 @@ export const StatsView: React.FC<StatsViewProps> = ({
     donutChartInstance.current.setOption(option, true);
   }, [analytics, theme]);
 
-  // Handle window resize
+  // Handle window and container resize with ResizeObserver + rAF
   useEffect(() => {
+    let rafId: number | null = null;
     const handleResize = () => {
-      mainChartInstance.current?.resize();
-      donutChartInstance.current?.resize();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (
+          mainChartRef.current &&
+          mainChartRef.current.clientWidth > 0 &&
+          mainChartRef.current.clientHeight > 0
+        ) {
+          mainChartInstance.current?.resize();
+        }
+        if (
+          donutChartRef.current &&
+          donutChartRef.current.clientWidth > 0 &&
+          donutChartRef.current.clientHeight > 0
+        ) {
+          donutChartInstance.current?.resize();
+        }
+      });
     };
     window.addEventListener('resize', handleResize);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const hasVisibleSize = entries.some(
+          (entry) => entry.contentRect.width > 0 && entry.contentRect.height > 0
+        );
+        if (hasVisibleSize) {
+          handleResize();
+        }
+      });
+      if (mainChartRef.current) resizeObserver.observe(mainChartRef.current);
+      if (donutChartRef.current) resizeObserver.observe(donutChartRef.current);
+    }
+
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+      }
       mainChartInstance.current?.dispose();
       mainChartInstance.current = null;
       donutChartInstance.current?.dispose();
@@ -402,6 +439,11 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const topStore = analytics.storeBreakdown[0] || null;
   const topCategory = analytics.categoryBreakdown[0] || null;
   const mostExpensiveProduct = analytics.topProducts[0] || null;
+
+  const itemsById = useMemo(
+    () => new Map(items.map((it) => [it.id, it])),
+    [items]
+  );
 
   const filteredRankedProducts = useMemo(() => {
     const list = analytics.topProducts.filter((item) => {
@@ -784,113 +826,118 @@ export const StatsView: React.FC<StatsViewProps> = ({
             </div>
           </div>
 
-          {!isReceiptsSectionCollapsed && (
-            <div className="kpi-table-scroll">
-              {receipts.length === 0 ? (
-                <div className="receipt-empty-inline">
-                  <p className="empty-stops-text">
-                    Aún no has subido tickets de compra. Sube una foto de tu ticket para registrar automáticamente qué compraste, en qué comercio y a qué precio.
-                  </p>
-                </div>
-              ) : (
-                <div className="receipt-history-list">
-                  {receipts.map((rcpt) => {
-                    const isExpanded = Boolean(expandedReceiptIds[rcpt.id]);
-                    return (
-                      <div key={rcpt.id} className="receipt-history-card">
-                        <div
-                          className="receipt-history-header"
-                          role="button"
-                          tabIndex={0}
-                          aria-expanded={isExpanded}
-                          onClick={() => toggleReceiptExpand(rcpt.id)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              toggleReceiptExpand(rcpt.id);
-                            }
-                          }}
-                        >
-                          <div className="receipt-history-left">
-                            {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-                            {rcpt.imagePreview && (
-                              <img
-                                src={rcpt.imagePreview}
-                                alt={`Ticket ${rcpt.storeName}`}
-                                className="receipt-history-mini-thumb"
-                              />
-                            )}
-                            <div>
-                              <strong className="receipt-history-store">{rcpt.storeName}</strong>
-                              <span className="receipt-history-meta tabular-nums">
-                                {rcpt.date}
-                                {rcpt.receiptNumber ? ` · Comp. #${rcpt.receiptNumber}` : ''} ·{' '}
-                                {formatNumber(rcpt.items.length, 0)} productos
-                              </span>
+          <div
+            className={`stats-accordion-collapse ${isReceiptsSectionCollapsed ? 'is-collapsed' : ''}`}
+            aria-hidden={isReceiptsSectionCollapsed}
+          >
+            <div className="stats-accordion-inner">
+              <div className="kpi-table-scroll">
+                {receipts.length === 0 ? (
+                  <div className="receipt-empty-inline">
+                    <p className="empty-stops-text">
+                      Aún no has subido tickets de compra. Sube una foto de tu ticket para registrar automáticamente qué compraste, en qué comercio y a qué precio.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="receipt-history-list">
+                    {receipts.map((rcpt) => {
+                      const isExpanded = Boolean(expandedReceiptIds[rcpt.id]);
+                      return (
+                        <div key={rcpt.id} className="receipt-history-card">
+                          <div
+                            className="receipt-history-header"
+                            role="button"
+                            tabIndex={0}
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleReceiptExpand(rcpt.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggleReceiptExpand(rcpt.id);
+                              }
+                            }}
+                          >
+                            <div className="receipt-history-left">
+                              {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+                              {rcpt.imagePreview && (
+                                <img
+                                  src={rcpt.imagePreview}
+                                  alt={`Ticket ${rcpt.storeName}`}
+                                  className="receipt-history-mini-thumb"
+                                />
+                              )}
+                              <div>
+                                <strong className="receipt-history-store">{rcpt.storeName}</strong>
+                                <span className="receipt-history-meta tabular-nums">
+                                  {rcpt.date}
+                                  {rcpt.receiptNumber ? ` · Comp. #${rcpt.receiptNumber}` : ''} ·{' '}
+                                  {formatNumber(rcpt.items.length, 0)} productos
+                                </span>
+                              </div>
+                            </div>
+
+                            <div
+                              className="receipt-history-right tabular-nums"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <strong className="receipt-history-total">
+                                {formatMoney(rcpt.total)}
+                              </strong>
+                              {onDeleteReceipt && (
+                                <button
+                                  type="button"
+                                  className="btn-item-action btn-delete-item"
+                                  title="Eliminar registro de ticket"
+                                  onClick={() => onDeleteReceipt(rcpt.id)}
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              )}
                             </div>
                           </div>
 
-                          <div
-                            className="receipt-history-right tabular-nums"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <strong className="receipt-history-total">
-                              {formatMoney(rcpt.total)}
-                            </strong>
-                            {onDeleteReceipt && (
-                              <button
-                                type="button"
-                                className="btn-item-action btn-delete-item"
-                                title="Eliminar registro de ticket"
-                                onClick={() => onDeleteReceipt(rcpt.id)}
-                              >
-                                <Trash2 size={16} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {isExpanded && (
-                          <div className="receipt-history-items">
-                            <table className="kpi-audit-table tabular-nums">
-                              <thead>
-                                <tr>
-                                  <th>#ID</th>
-                                  <th>Producto</th>
-                                  <th>Categoría</th>
-                                  <th className="num-col">Cant.</th>
-                                  <th className="num-col">Precio Unit.</th>
-                                  <th className="num-col">Subtotal</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {rcpt.items.map((it, idx) => (
-                                  <tr key={idx}>
-                                    <td>
-                                      <span className="item-sku-code">
-                                        {it.skuCode || `#${String(idx + 1).padStart(3, '0')}`}
-                                      </span>
-                                    </td>
-                                    <td className="font-bold">{it.name}</td>
-                                    <td>{it.category}</td>
-                                    <td className="num-col">{formatNumber(it.quantity)} un.</td>
-                                    <td className="num-col">{formatMoney(it.unitPrice)}</td>
-                                    <td className="num-col font-bold">
-                                      {formatMoney(it.lineTotal)}
-                                    </td>
+                          {isExpanded && (
+                            <div className="receipt-history-items">
+                              <table className="kpi-audit-table tabular-nums">
+                                <thead>
+                                  <tr>
+                                    <th>#ID</th>
+                                    <th>Producto</th>
+                                    <th>Categoría</th>
+                                    <th className="num-col">Cant.</th>
+                                    <th className="num-col">Precio Unit.</th>
+                                    <th className="num-col">Subtotal</th>
                                   </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                                </thead>
+                                <tbody>
+                                  {rcpt.items.map((it, idx) => (
+                                    <tr key={idx}>
+                                      <td>
+                                        <span className="item-sku-code">
+                                          {it.skuCode || `#${String(idx + 1).padStart(3, '0')}`}
+                                        </span>
+                                      </td>
+                                      <td className="font-bold">{it.name}</td>
+                                      <td>{it.category}</td>
+                                      <td className="num-col">{formatNumber(it.quantity)} un.</td>
+                                      <td className="num-col">{formatMoney(it.unitPrice)}</td>
+                                      <td className="num-col font-bold">
+                                        {formatMoney(it.lineTotal)}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* FILA 4: RESUMEN DETALLADO POR COMERCIO (PLEGABLE) */}
@@ -923,38 +970,43 @@ export const StatsView: React.FC<StatsViewProps> = ({
               </span>
             </div>
 
-            {!isStoreTableCollapsed && (
-              <div className="kpi-table-scroll">
-                <table className="kpi-audit-table tabular-nums">
-                  <thead>
-                    <tr>
-                      <th>Comercio</th>
-                      <th className="num-col">#IDs (Comp. / Total)</th>
-                      <th className="num-col">Unidades</th>
-                      <th className="num-col">Gastado Real</th>
-                      <th className="num-col">Pendiente</th>
-                      <th className="num-col">Total Comercio</th>
-                      <th className="num-col">% Gasto</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {analytics.storeBreakdown.map((st) => (
-                      <tr key={st.name}>
-                        <td className="font-bold">{st.name}</td>
-                        <td className="num-col">
-                          {formatNumber(st.completedProductCount, 0)} / {formatNumber(st.productCount, 0)}
-                        </td>
-                        <td className="num-col">{formatNumber(st.totalUnits)} un.</td>
-                        <td className="num-col text-emerald">{formatMoney(st.spentAmount)}</td>
-                        <td className="num-col text-indigo">{formatMoney(st.pendingAmount)}</td>
-                        <td className="num-col font-bold">{formatMoney(st.totalAmount)}</td>
-                        <td className="num-col">{formatNumber(st.shareOfTotalSpend, 1)}%</td>
+            <div
+              className={`stats-accordion-collapse ${isStoreTableCollapsed ? 'is-collapsed' : ''}`}
+              aria-hidden={isStoreTableCollapsed}
+            >
+              <div className="stats-accordion-inner">
+                <div className="kpi-table-scroll">
+                  <table className="kpi-audit-table tabular-nums">
+                    <thead>
+                      <tr>
+                        <th>Comercio</th>
+                        <th className="num-col">#IDs (Comp. / Total)</th>
+                        <th className="num-col">Unidades</th>
+                        <th className="num-col">Gastado Real</th>
+                        <th className="num-col">Pendiente</th>
+                        <th className="num-col">Total Comercio</th>
+                        <th className="num-col">% Gasto</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {analytics.storeBreakdown.map((st) => (
+                        <tr key={st.name}>
+                          <td className="font-bold">{st.name}</td>
+                          <td className="num-col">
+                            {formatNumber(st.completedProductCount, 0)} / {formatNumber(st.productCount, 0)}
+                          </td>
+                          <td className="num-col">{formatNumber(st.totalUnits)} un.</td>
+                          <td className="num-col text-emerald">{formatMoney(st.spentAmount)}</td>
+                          <td className="num-col text-indigo">{formatMoney(st.pendingAmount)}</td>
+                          <td className="num-col font-bold">{formatMoney(st.totalAmount)}</td>
+                          <td className="num-col">{formatNumber(st.shareOfTotalSpend, 1)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -1032,88 +1084,150 @@ export const StatsView: React.FC<StatsViewProps> = ({
             </div>
           </div>
 
-          {!isRankingCollapsed && (
-            <div className="kpi-table-scroll">
-              {filteredRankedProducts.length === 0 ? (
-                <p className="empty-stops-text">No hay productos para este filtro.</p>
-              ) : (
-                <table className="kpi-audit-table tabular-nums">
-                  <thead>
-                    <tr>
-                      <th>Estado</th>
-                      <th>ID</th>
-                      <th>Producto</th>
-                      <th>Comercio</th>
-                      <th>Categoría</th>
-                      <th>Fecha Compra</th>
-                      <th className="num-col">Cant.</th>
-                      <th className="num-col">Precio Unit.</th>
-                      <th className="num-col">Subtotal</th>
-                      <th className="num-col">% del Total</th>
-                      <th>Reset</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredRankedProducts.map((prod) => (
-                      <tr
-                        key={prod.id}
-                        className={prod.completed ? 'audit-row-completed' : ''}
-                      >
-                        <td>
-                          <input
-                            type="checkbox"
-                            checked={prod.completed}
-                            onChange={() => onToggleCompleted && onToggleCompleted(prod.id)}
-                            aria-label={`Cambiar estado de ${prod.skuCode} ${prod.name}`}
-                          />
-                        </td>
-                        <td>
-                          <span className="item-sku-code">{prod.skuCode}</span>
-                        </td>
-                        <td className="font-bold">{prod.name}</td>
-                        <td>{prod.location}</td>
-                        <td>{prod.category}</td>
-                        <td>
-                          {prod.completed ? (
-                            <span
-                              className={`item-purchase-date-badge tabular-nums ${
-                                prod.lastPurchasedDate ? 'has-date' : 'no-date'
-                              }`}
-                            >
-                              <Calendar size={11} aria-hidden="true" />
-                              <span>{prod.lastPurchasedDate || 'Sin fecha'}</span>
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--text-muted)', fontSize: '11.5px' }}>
-                              Pendiente
-                            </span>
-                          )}
-                        </td>
-                        <td className="num-col">{formatNumber(prod.quantity)} un.</td>
-                        <td className="num-col">{formatMoney(prod.unitPrice)}</td>
-                        <td className="num-col font-bold">{formatMoney(prod.lineTotal)}</td>
-                        <td className="num-col">{formatNumber(prod.shareOfTotal, 1)}%</td>
-                        <td>
-                          {onResetItem && (
-                            <button
-                              type="button"
-                              className={`btn-item-action btn-reset-item ${
-                                prod.completed ? 'is-completed-reset' : ''
-                              }`}
-                              title={`Resetear ${prod.skuCode} ${prod.name} a pendiente (conservando el producto)`}
-                              onClick={() => onResetItem(prod.id)}
-                            >
-                              <RotateCcw size={14} />
-                            </button>
-                          )}
-                        </td>
+          <div
+            className={`stats-accordion-collapse ${isRankingCollapsed ? 'is-collapsed' : ''}`}
+            aria-hidden={isRankingCollapsed}
+          >
+            <div className="stats-accordion-inner">
+              <div className="kpi-table-scroll">
+                {filteredRankedProducts.length === 0 ? (
+                  <p className="empty-stops-text">No hay productos para este filtro.</p>
+                ) : (
+                  <table className="kpi-audit-table tabular-nums">
+                    <thead>
+                      <tr>
+                        <th>Estado</th>
+                        <th>ID</th>
+                        <th>Producto</th>
+                        <th>Comercio</th>
+                        <th>Categoría</th>
+                        <th>Fecha Compra</th>
+                        <th className="num-col">Cant.</th>
+                        <th className="num-col">Precio Unit.</th>
+                        <th>Variación</th>
+                        <th className="num-col">Subtotal</th>
+                        <th className="num-col">% del Total</th>
+                        <th>Resetear</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+                    </thead>
+                    <tbody>
+                      {filteredRankedProducts.map((prod) => {
+                        const fullItem = itemsById.get(prod.id);
+                        const trend = fullItem ? computePriceTrend(fullItem) : null;
+                        const trendClass =
+                          trend?.direction === 'up'
+                            ? 'price-trend-up'
+                            : trend?.direction === 'down'
+                            ? 'price-trend-down'
+                            : trend?.direction === 'same'
+                            ? 'price-trend-same'
+                            : '';
+                        const trendLabel =
+                          trend && trend.entriesCount >= 1
+                            ? trend.direction === 'up'
+                              ? trend.deltaPercent !== null
+                                ? `▲ +${formatNumber(trend.deltaPercent, 1)}%`
+                                : `▲ +${formatMoney(Math.abs(trend.deltaAmount))}`
+                              : trend.direction === 'down'
+                              ? trend.deltaPercent !== null
+                                ? `▼ -${formatNumber(Math.abs(trend.deltaPercent), 1)}%`
+                                : `▼ -${formatMoney(Math.abs(trend.deltaAmount))}`
+                              : trend.direction === 'same'
+                              ? '= Igual'
+                              : `Hist. (${trend.entriesCount})`
+                            : null;
+                        const trendTitle =
+                          trend && trend.bestStore && trend.lowestPrice !== null
+                            ? `Mejor comercio histórico: ${trend.bestStore} (${formatMoney(trend.lowestPrice)}).${onOpenPriceHistory ? ' Clic para ver historial.' : ''}`
+                            : 'Ver historial de precios';
+
+                        return (
+                        <tr
+                          key={prod.id}
+                          className={prod.completed ? 'audit-row-completed' : ''}
+                        >
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={prod.completed}
+                              onChange={() => onToggleCompleted && onToggleCompleted(prod.id)}
+                              aria-label={`Cambiar estado de ${prod.skuCode} ${prod.name}`}
+                            />
+                          </td>
+                          <td>
+                            <span className="item-sku-code">{prod.skuCode}</span>
+                          </td>
+                          <td className="font-bold">{prod.name}</td>
+                          <td>{prod.location}</td>
+                          <td>{prod.category}</td>
+                          <td>
+                            {prod.completed ? (
+                              <span
+                                className={`item-purchase-date-badge tabular-nums ${
+                                  prod.lastPurchasedDate ? 'has-date' : 'no-date'
+                                }`}
+                              >
+                                <Calendar size={11} aria-hidden="true" />
+                                <span>{prod.lastPurchasedDate || 'Sin fecha'}</span>
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)', fontSize: '11.5px' }}>
+                                Pendiente
+                              </span>
+                            )}
+                          </td>
+                          <td className="num-col">{formatNumber(prod.quantity)} un.</td>
+                          <td className="num-col">{formatMoney(prod.unitPrice)}</td>
+                          <td>
+                            {fullItem && trend && trend.entriesCount >= 1 && trendLabel ? (
+                              <button
+                                type="button"
+                                className={`price-trend-badge tabular-nums ${trendClass}`}
+                                title={trendTitle}
+                                aria-label={`Historial de precios de ${prod.name}: ${trendLabel}`}
+                                disabled={!onOpenPriceHistory}
+                                onClick={() => onOpenPriceHistory?.(fullItem)}
+                              >
+                                {trend.direction === 'up' ? (
+                                  <TrendingUp size={11} aria-hidden="true" />
+                                ) : trend.direction === 'down' ? (
+                                  <TrendingDown size={11} aria-hidden="true" />
+                                ) : (
+                                  <History size={11} aria-hidden="true" />
+                                )}
+                                <span>{trendLabel}</span>
+                              </button>
+                            ) : (
+                              <span className="price-trend-empty" title="Sin compras previas registradas">
+                                —
+                              </span>
+                            )}
+                          </td>
+                          <td className="num-col font-bold">{formatMoney(prod.lineTotal)}</td>
+                          <td className="num-col">{formatNumber(prod.shareOfTotal, 1)}%</td>
+                          <td>
+                            {onResetItem && (
+                              <button
+                                type="button"
+                                className={`btn-item-action btn-reset-item ${
+                                  prod.completed ? 'is-completed-reset' : ''
+                                }`}
+                                title={`Resetear ${prod.skuCode} ${prod.name} a pendiente (conservando el producto)`}
+                                onClick={() => onResetItem(prod.id)}
+                              >
+                                <RotateCcw size={14} />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* BOTÓN DE RESETEO DE COMPRADOS CONSERVANDO TODOS LOS PRODUCTOS */}
@@ -1135,4 +1249,5 @@ export const StatsView: React.FC<StatsViewProps> = ({
       </div>
     </section>
   );
-};
+});
+StatsView.displayName = 'StatsView';

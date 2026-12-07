@@ -1,8 +1,14 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { MapPin, X, Search, Check, Crosshair } from 'lucide-react';
 import { StoredStoreCoordinate } from '../types';
 import { geocodeAddress } from '../utils/mapRoute';
-import { loadStoredCoordinates, saveStoreCoordinate, removeStoreCoordinate } from '../utils/storage';
+import {
+  loadStoredCoordinates,
+  saveStoreCoordinate,
+  removeStoreCoordinate,
+  normalizeStoreKey,
+} from '../utils/storage';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ModalEditStoreLocationProps {
   storeName: string | null;
@@ -19,56 +25,37 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
 }) => {
   const modalCardRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    if (!storeName) return;
-    const prevActive = document.activeElement as HTMLElement | null;
-    if (inputRef.current) {
-      inputRef.current.focus();
-    }
+  useModalAccessibility({
+    isOpen: Boolean(storeName),
+    onClose,
+    containerRef: modalCardRef,
+    initialFocusRef: inputRef,
+  });
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key === 'Tab' && modalCardRef.current) {
-        const focusable = Array.from(
-          modalCardRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
-          )
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      if (prevActive && typeof prevActive.focus === 'function') {
-        prevActive.focus();
-      }
-    };
-  }, [storeName, onClose]);
-
-  if (!storeName) return null;
-
-  const stored = loadStoredCoordinates();
-  const currentCoord: StoredStoreCoordinate | undefined = stored[storeName.toLowerCase().trim()];
+  const currentCoord: StoredStoreCoordinate | undefined = useMemo(() => {
+    if (!storeName) return undefined;
+    const stored = loadStoredCoordinates();
+    return stored[normalizeStoreKey(storeName)];
+  }, [storeName]);
 
   const [addressInput, setAddressInput] = useState(currentCoord?.address || '');
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAddressInput(currentCoord?.address || '');
+    setStatusMessage(null);
+    return () => {
+      if (closeTimeoutRef.current) {
+        clearTimeout(closeTimeoutRef.current);
+        closeTimeoutRef.current = null;
+      }
+    };
+  }, [storeName, currentCoord]);
+
+  if (!storeName) return null;
 
   const handleSearchAndSave = async () => {
     if (!addressInput.trim()) return;
@@ -87,7 +74,7 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
       });
       setStatusMessage('¡Ubicación guardada con éxito!');
       onLocationSaved();
-      setTimeout(onClose, 800);
+      closeTimeoutRef.current = setTimeout(onClose, 800);
     } else {
       setStatusMessage('No se pudo encontrar la dirección. Intenta seleccionarla en el mapa.');
     }

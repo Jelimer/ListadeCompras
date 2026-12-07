@@ -180,9 +180,40 @@ export interface DetailedAnalytics extends FinancialMetrics {
   topProducts: RankedProductItem[];
 }
 
+export interface PriceTrendInfo {
+  hasHistory: boolean;
+  previousPrice: number | null;
+  currentPrice: number;
+  deltaAmount: number;
+  deltaPercent: number | null;
+  direction: 'up' | 'down' | 'same' | 'none';
+  lowestPrice: number | null;
+  bestStore: string | null;
+  entriesCount: number;
+}
+
+export interface ReplenishmentSuggestion {
+  item: ShoppingItem;
+  purchaseCount: number;
+  daysSinceLastPurchase: number | null;
+  lastPurchasedDate: string | null;
+  priorityScore: number;
+}
+
+export interface JsonBackupExtras {
+  receipts?: PurchaseReceipt[];
+  storeCoordinates?: Record<string, StoredStoreCoordinate>;
+  locationOrder?: string[];
+}
+
 export type UndoAction =
   | { type: 'ADD_ITEM'; timestamp: number; payload: { id: string }; description: string }
-  | { type: 'DELETE_ITEM'; timestamp: number; payload: { item: ShoppingItem; index: number }; description: string }
+  | {
+      type: 'DELETE_ITEM';
+      timestamp: number;
+      payload: { item: ShoppingItem; index: number; previousItems?: ShoppingItem[] };
+      description: string;
+    }
   | { type: 'UPDATE_ITEM'; timestamp: number; payload: { previousItem: ShoppingItem }; description: string }
   | {
       type: 'TOGGLE_COMPLETED';
@@ -191,4 +222,21 @@ export type UndoAction =
       description: string;
     }
   | { type: 'RESET_ITEMS'; timestamp: number; payload: { previousItems: ShoppingItem[] }; description: string }
-  | { type: 'CLEAR_COMPLETED'; timestamp: number; payload: { items: ShoppingItem[] }; description: string };
+  | { type: 'CLEAR_COMPLETED'; timestamp: number; payload: { items: ShoppingItem[] }; description: string }
+  | {
+      type: 'RESTORE_SNAPSHOT';
+      timestamp: number;
+      payload: {
+        previousItems: ShoppingItem[];
+        previousBudget?: number;
+        previousReceipts?: PurchaseReceipt[];
+        previousLocationOrder?: string[];
+        previousCollapsedGroups?: string[];
+        previousStoreCoordinates?: Record<string, StoredStoreCoordinate>;
+        storeCoordsRollback?: {
+          restore?: Array<{ storeName: string; coord: StoredStoreCoordinate }>;
+          remove?: string[];
+        };
+      };
+      description: string;
+    };

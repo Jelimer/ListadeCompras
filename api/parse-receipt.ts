@@ -103,7 +103,10 @@ export async function parseReceiptWithGemini(imageBase64: string, mimeType: stri
     : 'image/jpeg';
 
   const ai = getGenAIClient(apiKey);
-  const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
+  const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '').trim();
+  if (cleanBase64.length < 20) {
+    throw new Error('INVALID_IMAGE_PAYLOAD');
+  }
 
   const response = await ai.models.generateContent({
     model: 'gemini-3.8-flash',
@@ -150,7 +153,11 @@ export default async function handler(req: any, res: any) {
 
   try {
     const { imageBase64, mimeType } = req.body || {};
-    if (!imageBase64 || typeof imageBase64 !== 'string' || imageBase64.trim().length < 20) {
+    const cleanBase64 =
+      typeof imageBase64 === 'string'
+        ? imageBase64.replace(/^data:[^;]+;base64,/, '').trim()
+        : '';
+    if (!imageBase64 || typeof imageBase64 !== 'string' || cleanBase64.length < 20) {
       res.status(400).json({
         success: false,
         error: 'Falta la imagen del ticket o el formato base64 es inválido.',
@@ -168,6 +175,20 @@ export default async function handler(req: any, res: any) {
     res.status(200).json({ success: true, source: 'gemini', data: parsed });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
+    if (message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+      res.status(503).json({
+        success: false,
+        error: 'El servicio de análisis con IA no está configurado en el servidor.',
+      });
+      return;
+    }
+    if (message === 'INVALID_IMAGE_PAYLOAD') {
+      res.status(400).json({
+        success: false,
+        error: 'El formato de imagen recibido no es válido.',
+      });
+      return;
+    }
     res.status(500).json({
       success: false,
       error: message,

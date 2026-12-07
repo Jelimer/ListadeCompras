@@ -1,5 +1,14 @@
-import React, { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
-import confetti from 'canvas-confetti';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
+import type confettiType from 'canvas-confetti';
+
+const triggerConfetti = async (options?: confettiType.Options) => {
+  try {
+    const { default: confetti } = await import('canvas-confetti');
+    confetti(options);
+  } catch (err) {
+    console.error('Error al disparar confetti:', err);
+  }
+};
 import {
   ShoppingItem,
   RouteOrigin,
@@ -36,18 +45,24 @@ import {
   loadStoredReceipts,
   saveStoredReceipts,
   formatSkuCode,
+  replaceStoredCoordinates,
 } from './utils/storage';
+import { isPendingLocationName, normalizeLocKey } from './utils/locations';
 import { calculateMetrics } from './utils/analytics';
-import { importJSON, importCSV } from './utils/exportImport';
 import { formatMoney } from './utils/formatters';
 import { detectDuplicateGroups, mergeTwoProducts } from './utils/duplicates';
 import { Header } from './components/Header';
 import { NavigationTabs, ViewType } from './components/NavigationTabs';
-import { ListView, isPendingLocationName } from './components/ListView';
-import { ManageView } from './components/ManageView';
-import { ModalEditStoreLocation } from './components/ModalEditStoreLocation';
+import { ListView } from './components/ListView';
 import { UndoToast } from './components/UndoToast';
+import { ViewErrorBoundary } from './components/ViewErrorBoundary';
 
+const ManageView = React.lazy(() =>
+  import('./components/ManageView').then((m) => ({ default: m.ManageView }))
+);
+const ModalEditStoreLocation = React.lazy(() =>
+  import('./components/ModalEditStoreLocation').then((m) => ({ default: m.ModalEditStoreLocation }))
+);
 const StatsView = React.lazy(() =>
   import('./components/StatsView').then((m) => ({ default: m.StatsView }))
 );
@@ -63,57 +78,89 @@ const ExportModal = React.lazy(() =>
 const ShareModal = React.lazy(() =>
   import('./components/ShareModal').then((m) => ({ default: m.ShareModal }))
 );
+const ReplenishModal = React.lazy(() =>
+  import('./components/ReplenishModal').then((m) => ({ default: m.ReplenishModal }))
+);
+const PriceHistoryModal = React.lazy(() =>
+  import('./components/PriceHistoryModal').then((m) => ({ default: m.PriceHistoryModal }))
+);
 
 const ViewFallback: React.FC = () => (
   <div
-    className="view-loading-fallback"
-    style={{
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: '280px',
-      gap: '12px',
-      color: 'var(--text-muted, #64748b)',
-    }}
+    className="view-loading-skeleton"
     role="status"
     aria-live="polite"
+    aria-label="Cargando módulo"
   >
-    <div
-      style={{
-        width: '32px',
-        height: '32px',
-        border: '3px solid rgba(59, 130, 246, 0.2)',
-        borderTopColor: '#3b82f6',
-        borderRadius: '50%',
-        animation: 'spin 0.8s linear infinite',
-      }}
-      aria-hidden="true"
-    />
-    <span style={{ fontSize: '14px', fontWeight: 500 }}>Cargando módulo...</span>
+    <div className="skeleton-header-row">
+      <div className="skeleton-block skeleton-title" />
+      <div className="skeleton-block skeleton-pill" />
+    </div>
+    <div className="skeleton-cards-grid">
+      <div className="skeleton-card">
+        <div className="skeleton-block skeleton-line-sm" />
+        <div className="skeleton-block skeleton-line-lg" />
+        <div className="skeleton-block skeleton-line-md" />
+      </div>
+      <div className="skeleton-card">
+        <div className="skeleton-block skeleton-line-sm" />
+        <div className="skeleton-block skeleton-line-lg" />
+        <div className="skeleton-block skeleton-line-md" />
+      </div>
+      <div className="skeleton-card">
+        <div className="skeleton-block skeleton-line-sm" />
+        <div className="skeleton-block skeleton-line-lg" />
+        <div className="skeleton-block skeleton-line-md" />
+      </div>
+    </div>
+    <div className="skeleton-panel">
+      <div className="skeleton-block skeleton-line-md" />
+      <div className="skeleton-block skeleton-panel-body" />
+    </div>
+    <span className="skeleton-caption">Cargando módulo...</span>
   </div>
 );
-
-function normalizeLocKey(loc: string): string {
-  return String(loc || 'General')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
 
 export const App: React.FC = () => {
   // State Initialization from Persistent LocalStorage
   const [items, setItems] = useState<ShoppingItem[]>(() => loadStoredItems());
+  const itemsRef = useRef<ShoppingItem[]>(items);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const applyItemsUpdate = useCallback(
+    (
+      updater: (prev: ShoppingItem[]) => ShoppingItem[]
+    ): { prev: ShoppingItem[]; next: ShoppingItem[] } => {
+      const prev = itemsRef.current;
+      const next = updater(prev);
+      if (next !== prev) {
+        itemsRef.current = next;
+        setItems(next);
+      }
+      return { prev, next };
+    },
+    []
+  );
   const [budget, setBudget] = useState<number>(() => loadStoredBudget());
+  const budgetRef = useRef<number>(budget);
+  budgetRef.current = budget;
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadStoredTheme());
   const [layoutMode, setLayoutMode] = useState<'list' | 'grid'>(() => loadStoredLayout());
   const [currentView, setCurrentView] = useState<ViewType>('list');
   const [locationOrder, setLocationOrder] = useState<string[]>(() => loadStoredLocationOrder());
+  const locationOrderRef = useRef<string[]>(locationOrder);
+  locationOrderRef.current = locationOrder;
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => loadStoredCollapsedGroups());
+  const collapsedGroupsRef = useRef<string[]>(collapsedGroups);
+  collapsedGroupsRef.current = collapsedGroups;
   const [origin, setOrigin] = useState<RouteOrigin>(() => loadStoredOrigin());
   const [tripsData, setTripsData] = useState<TripsData>(() => loadStoredTripsData());
   const [receipts, setReceipts] = useState<PurchaseReceipt[]>(() => loadStoredReceipts());
+  const receiptsRef = useRef<PurchaseReceipt[]>(receipts);
+  receiptsRef.current = receipts;
 
   // Network Online Status
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -122,18 +169,41 @@ export const App: React.FC = () => {
 
   // Undo Stack
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
+  const undoStackRef = useRef<UndoAction[]>(undoStack);
+  undoStackRef.current = undoStack;
   const [lastUndoAction, setLastUndoAction] = useState<UndoAction | null>(null);
+
+  // Import Feedback & Coords Revision
+  const [importFeedback, setImportFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
+  const [coordsRevision, setCoordsRevision] = useState(0);
 
   // Modals & Map Picker State
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isReceiptScannerOpen, setIsReceiptScannerOpen] = useState(false);
+  const [isReplenishOpen, setIsReplenishOpen] = useState(false);
+  const [priceHistoryItem, setPriceHistoryItem] = useState<ShoppingItem | null>(null);
   const [editStoreModalName, setEditStoreModalName] = useState<string | null>(null);
   const [pickerStore, setPickerStore] = useState<string | null>(null);
 
-  // Sync theme with document element
+  const isFirstThemeSyncRef = useRef(true);
+  const isFirstItemsSaveRef = useRef(true);
+  const isFirstBudgetSaveRef = useRef(true);
+  const isFirstLocationOrderSaveRef = useRef(true);
+  const isFirstCollapsedSaveRef = useRef(true);
+  const isFirstReceiptsSaveRef = useRef(true);
+
+  // Sync theme with document element and meta theme-color
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute('content', theme === 'dark' ? '#090d16' : '#f1f5f9');
+    }
+    if (isFirstThemeSyncRef.current) {
+      isFirstThemeSyncRef.current = false;
+      return;
+    }
     saveStoredTheme(theme);
   }, [theme]);
 
@@ -151,31 +221,61 @@ export const App: React.FC = () => {
 
   // Save items when changed
   useEffect(() => {
+    if (isFirstItemsSaveRef.current) {
+      isFirstItemsSaveRef.current = false;
+      return;
+    }
     saveStoredItems(items);
   }, [items]);
 
   // Save budget when changed
   useEffect(() => {
+    if (isFirstBudgetSaveRef.current) {
+      isFirstBudgetSaveRef.current = false;
+      return;
+    }
     saveStoredBudget(budget);
   }, [budget]);
 
   // Save location order
   useEffect(() => {
+    if (isFirstLocationOrderSaveRef.current) {
+      isFirstLocationOrderSaveRef.current = false;
+      return;
+    }
     saveStoredLocationOrder(locationOrder);
   }, [locationOrder]);
 
   // Save collapsed groups
   useEffect(() => {
+    if (isFirstCollapsedSaveRef.current) {
+      isFirstCollapsedSaveRef.current = false;
+      return;
+    }
     saveStoredCollapsedGroups(collapsedGroups);
   }, [collapsedGroups]);
 
   // Save receipts when changed
   useEffect(() => {
+    if (isFirstReceiptsSaveRef.current) {
+      isFirstReceiptsSaveRef.current = false;
+      return;
+    }
     saveStoredReceipts(receipts);
   }, [receipts]);
 
-  // Financial Metrics
+  useEffect(() => {
+    if (!importFeedback) return;
+    const timer = setTimeout(() => setImportFeedback(null), 5000);
+    return () => clearTimeout(timer);
+  }, [importFeedback]);
+
+  // Financial Metrics & Pending Count
   const metrics = useMemo(() => calculateMetrics(items, budget), [items, budget]);
+  const pendingCount = useMemo(
+    () => items.reduce((acc, i) => (i.completed ? acc : acc + 1), 0),
+    [items]
+  );
 
   // Distinct locations and categories for autocomplete in ReceiptScannerModal
   const distinctLocations = useMemo(() => {
@@ -203,192 +303,236 @@ export const App: React.FC = () => {
   }, []);
 
   // Item Actions
-  const handleAddItem = (itemData: Omit<ShoppingItem, 'id' | 'timestamp' | 'updatedAt'>) => {
-    const { seqNumber, skuCode } = getNextSequentialSku(items);
-    const newItem: ShoppingItem = {
-      id:
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `item_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      seqNumber,
-      skuCode,
-      ...itemData,
-      timestamp: Date.now(),
-      updatedAt: Date.now(),
-    };
-
-    setItems((prev) => [newItem, ...prev]);
-
-    pushUndo({
-      type: 'ADD_ITEM',
-      timestamp: Date.now(),
-      payload: { id: newItem.id },
-      description: `Se añadió ${skuCode} "${newItem.name}"`,
-    });
-  };
-
-  const handleUpdateItem = (id: string, updates: Partial<ShoppingItem>) => {
-    const previous = items.find((i) => i.id === id);
-    if (!previous) return;
-
-    setItems((prev) =>
-      prev.map((i) => (i.id === id ? { ...i, ...updates, updatedAt: Date.now() } : i))
-    );
-
-    pushUndo({
-      type: 'UPDATE_ITEM',
-      timestamp: Date.now(),
-      payload: { previousItem: { ...previous } },
-      description: `Se actualizó ${previous.skuCode || ''} "${updates.name || previous.name}"`,
-    });
-  };
-
-  const handleDeleteItem = (id: string) => {
-    const index = items.findIndex((i) => i.id === id);
-    if (index === -1) return;
-    const itemToDelete = items[index];
-
-    setItems((prev) => {
-      const remaining = prev.filter((i) => i.id !== id);
-      return recompactSequentialSkus(remaining);
-    });
-
-    pushUndo({
-      type: 'DELETE_ITEM',
-      timestamp: Date.now(),
-      payload: { item: { ...itemToDelete }, index },
-      description: `Se eliminó ${itemToDelete.skuCode || ''} "${itemToDelete.name}"`,
-    });
-  };
-
-  const handleToggleCompleted = (id: string) => {
-    const item = items.find((i) => i.id === id);
-    if (!item) return;
-
-    const previousCompleted = item.completed;
-    const previousDate = item.lastPurchasedDate;
-    const nextCompleted = !previousCompleted;
-    const todayStr = new Date().toLocaleDateString('es-AR');
-
-    const nextItems = items.map((i) => {
-      if (i.id !== id) return i;
-      if (nextCompleted) {
-        const entry: PurchaseHistoryEntry = {
-          date: todayStr,
-          storeName: i.location || 'General',
-          unitPrice: i.unitPrice || 0,
-          quantity: i.quantity || 1,
+  const handleAddItem = useCallback(
+    (itemData: Omit<ShoppingItem, 'id' | 'timestamp' | 'updatedAt'>) => {
+      const { next } = applyItemsUpdate((prev) => {
+        const { seqNumber, skuCode } = getNextSequentialSku(prev);
+        const now = Date.now();
+        const newItem: ShoppingItem = {
+          id:
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `item_${now}_${Math.random().toString(36).substring(2, 7)}`,
+          seqNumber,
+          skuCode,
+          ...itemData,
+          timestamp: now,
+          updatedAt: now,
         };
-        const prevHist = Array.isArray(i.purchaseHistory) ? i.purchaseHistory : [];
-        return {
-          ...i,
-          completed: true,
-          lastPurchasedDate: todayStr,
-          purchaseHistory: [entry, ...prevHist.slice(0, 19)],
-          updatedAt: Date.now(),
-        };
-      } else {
-        return {
-          ...i,
-          completed: false,
-          lastPurchasedDate: undefined,
-          receiptId: undefined,
-          updatedAt: Date.now(),
-        };
-      }
-    });
-
-    setItems(nextItems);
-
-    const pendingRemaining = nextItems.filter((i) => !i.completed).length;
-    if (nextCompleted && pendingRemaining === 0 && nextItems.length > 0) {
-      confetti({
-        particleCount: 100,
-        spread: 70,
-        origin: { y: 0.6 },
+        return [newItem, ...prev];
       });
-    }
 
-    pushUndo({
-      type: 'TOGGLE_COMPLETED',
-      timestamp: Date.now(),
-      payload: { id, previousCompleted, previousDate },
-      description: previousCompleted
-        ? `Pendiente nuevamente: ${item.skuCode || ''} "${item.name}"`
-        : `Comprado (${todayStr}): ${item.skuCode || ''} "${item.name}"`,
-    });
-  };
+      const createdItem = next[0];
+      if (createdItem) {
+        pushUndo({
+          type: 'ADD_ITEM',
+          timestamp: Date.now(),
+          payload: { id: createdItem.id },
+          description: `Se añadió ${createdItem.skuCode} "${createdItem.name}"`,
+        });
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
+
+  const handleUpdateItem = useCallback(
+    (id: string, updates: Partial<ShoppingItem>) => {
+      const { prev, next } = applyItemsUpdate((current) => {
+        if (!current.some((i) => i.id === id)) return current;
+        return current.map((i) => (i.id === id ? { ...i, ...updates, updatedAt: Date.now() } : i));
+      });
+
+      if (next !== prev) {
+        const snap = prev.find((i) => i.id === id);
+        if (snap) {
+          const updatedName = updates.name || snap.name;
+          pushUndo({
+            type: 'UPDATE_ITEM',
+            timestamp: Date.now(),
+            payload: { previousItem: { ...snap } },
+            description: `Se actualizó ${snap.skuCode || ''} "${updatedName}"`,
+          });
+        }
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
+
+  const handleDeleteItem = useCallback(
+    (id: string) => {
+      const { prev, next } = applyItemsUpdate((current) => {
+        if (!current.some((i) => i.id === id)) return current;
+        const remaining = current.filter((i) => i.id !== id);
+        return recompactSequentialSkus(remaining);
+      });
+
+      if (next !== prev) {
+        const index = prev.findIndex((i) => i.id === id);
+        if (index !== -1) {
+          const itemToDelete = { ...prev[index] };
+          pushUndo({
+            type: 'DELETE_ITEM',
+            timestamp: Date.now(),
+            payload: {
+              item: itemToDelete,
+              index,
+              previousItems: prev.map((i) => ({ ...i })),
+            },
+            description: `Se eliminó ${itemToDelete.skuCode || ''} "${itemToDelete.name}"`,
+          });
+        }
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
+
+  const handleToggleCompleted = useCallback(
+    (id: string) => {
+      const todayStr = new Date().toLocaleDateString('es-AR');
+      const { prev, next } = applyItemsUpdate((current) => {
+        const item = current.find((i) => i.id === id);
+        if (!item) return current;
+        const nextCompleted = !item.completed;
+
+        return current.map((i) => {
+          if (i.id !== id) return i;
+          if (nextCompleted) {
+            const entry: PurchaseHistoryEntry = {
+              date: todayStr,
+              storeName: i.location || 'General',
+              unitPrice: i.unitPrice || 0,
+              quantity: i.quantity || 1,
+            };
+            const prevHist = Array.isArray(i.purchaseHistory) ? i.purchaseHistory : [];
+            return {
+              ...i,
+              completed: true,
+              lastPurchasedDate: todayStr,
+              purchaseHistory: [entry, ...prevHist.slice(0, 19)],
+              updatedAt: Date.now(),
+            };
+          } else {
+            return {
+              ...i,
+              completed: false,
+              lastPurchasedDate: undefined,
+              receiptId: undefined,
+              updatedAt: Date.now(),
+            };
+          }
+        });
+      });
+
+      if (next !== prev) {
+        const item = prev.find((i) => i.id === id);
+        if (item) {
+          const previousCompleted = item.completed;
+          const previousDate = item.lastPurchasedDate;
+          const nextCompleted = !previousCompleted;
+          const pendingRemaining = next.filter((i) => !i.completed).length;
+
+          if (nextCompleted && pendingRemaining === 0 && next.length > 0) {
+            triggerConfetti({
+              particleCount: 100,
+              spread: 70,
+              origin: { y: 0.6 },
+            });
+          }
+
+          pushUndo({
+            type: 'TOGGLE_COMPLETED',
+            timestamp: Date.now(),
+            payload: { id, previousCompleted, previousDate },
+            description: previousCompleted
+              ? `Pendiente nuevamente: ${item.skuCode || ''} "${item.name}"`
+              : `Comprado (${todayStr}): ${item.skuCode || ''} "${item.name}"`,
+          });
+        }
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
   // Reset a single product to pending (keeping the product, its #ID, name, store, and reference price)
-  const handleResetProduct = (id: string) => {
-    const item = items.find((i) => i.id === id);
-    if (!item) return;
+  const handleResetProduct = useCallback(
+    (id: string) => {
+      const { prev, next } = applyItemsUpdate((current) => {
+        if (!current.some((i) => i.id === id)) return current;
+        return current.map((i) =>
+          i.id === id
+            ? {
+                ...i,
+                completed: false,
+                lastPurchasedDate: undefined,
+                receiptId: undefined,
+                updatedAt: Date.now(),
+              }
+            : i
+        );
+      });
 
-    const snapshot = { ...item };
-
-    setItems((prev) =>
-      prev.map((i) =>
-        i.id === id
-          ? {
-              ...i,
-              completed: false,
-              lastPurchasedDate: undefined,
-              receiptId: undefined,
-              updatedAt: Date.now(),
-            }
-          : i
-      )
-    );
-
-    pushUndo({
-      type: 'RESET_ITEMS',
-      timestamp: Date.now(),
-      payload: { previousItems: [snapshot] },
-      description: `Producto reseteado a pendiente: ${item.skuCode || ''} "${item.name}"`,
-    });
-  };
+      if (next !== prev) {
+        const s = prev.find((i) => i.id === id);
+        if (s) {
+          pushUndo({
+            type: 'RESET_ITEMS',
+            timestamp: Date.now(),
+            payload: { previousItems: [{ ...s }] },
+            description: `Producto reseteado a pendiente: ${s.skuCode || ''} "${s.name}"`,
+          });
+        }
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
   // Reset all completed products of a specific store (keeping all products intact)
-  const handleResetStoreCompleted = (location: string) => {
-    const targetNorm = normalizeLocKey(location);
-    const affected = items.filter(
-      (i) => i.completed && normalizeLocKey(i.location) === targetNorm
-    );
-    if (affected.length === 0) return;
+  const handleResetStoreCompleted = useCallback(
+    (location: string) => {
+      const targetNorm = normalizeLocKey(location);
+      const { prev, next } = applyItemsUpdate((current) => {
+        const hasAffected = current.some(
+          (i) => i.completed && normalizeLocKey(i.location) === targetNorm
+        );
+        if (!hasAffected) return current;
 
-    const snapshots = affected.map((i) => ({ ...i }));
+        return current.map((i) =>
+          i.completed && normalizeLocKey(i.location) === targetNorm
+            ? {
+                ...i,
+                completed: false,
+                lastPurchasedDate: undefined,
+                receiptId: undefined,
+                updatedAt: Date.now(),
+              }
+            : i
+        );
+      });
 
-    setItems((prev) =>
-      prev.map((i) =>
-        i.completed && normalizeLocKey(i.location) === targetNorm
-          ? {
-              ...i,
-              completed: false,
-              lastPurchasedDate: undefined,
-              receiptId: undefined,
-              updatedAt: Date.now(),
-            }
-          : i
-      )
-    );
-
-    pushUndo({
-      type: 'RESET_ITEMS',
-      timestamp: Date.now(),
-      payload: { previousItems: snapshots },
-      description: `Se resetearon ${affected.length} productos en "${location}" (conservados en tu lista)`,
-    });
-  };
+      if (next !== prev) {
+        const snaps = prev
+          .filter((i) => i.completed && normalizeLocKey(i.location) === targetNorm)
+          .map((i) => ({ ...i }));
+        if (snaps.length > 0) {
+          pushUndo({
+            type: 'RESET_ITEMS',
+            timestamp: Date.now(),
+            payload: { previousItems: snaps },
+            description: `Se resetearon ${snaps.length} productos en "${location}" (conservados en tu lista)`,
+          });
+        }
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
   // Reset all completed products across the list (keeping 100% of products intact to start tracking with dates)
-  const handleResetAllCompleted = () => {
-    const completedItems = items.filter((i) => i.completed);
-    if (completedItems.length === 0) return;
+  const handleResetAllCompleted = useCallback(() => {
+    const { prev, next } = applyItemsUpdate((current) => {
+      const hasCompleted = current.some((i) => i.completed);
+      if (!hasCompleted) return current;
 
-    const snapshots = completedItems.map((i) => ({ ...i }));
-
-    setItems((prev) =>
-      prev.map((i) =>
+      return current.map((i) =>
         i.completed
           ? {
               ...i,
@@ -398,214 +542,300 @@ export const App: React.FC = () => {
               updatedAt: Date.now(),
             }
           : i
-      )
-    );
-
-    pushUndo({
-      type: 'RESET_ITEMS',
-      timestamp: Date.now(),
-      payload: { previousItems: snapshots },
-      description: `Se resetearon ${completedItems.length} productos a pendientes (sin borrar ninguno)`,
+      );
     });
-  };
 
-  // Process & Confirm Uploaded Receipt
-  const handleConfirmReceipt = (payload: {
-    storeName: string;
-    storeAddress: string;
-    date: string;
-    receiptNumber: string;
-    items: ReceiptLineItem[];
-    total: number;
-    thumbnailDataUrl?: string;
-    syncEditedNamesToList: boolean;
-  }) => {
-    const receiptId = `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const cleanStoreName = payload.storeName.trim() || 'General';
-    const purchaseDate = payload.date.trim() || new Date().toLocaleDateString('es-AR');
-
-    let workingItems = [...items];
-    const receiptSavedItems: PurchaseReceipt['items'] = [];
-
-    payload.items.forEach((lineItem, idx) => {
-      const qty = Math.max(0.01, Number(lineItem.quantity) || 1);
-      const price = Math.max(0, Number(lineItem.unitPrice) || 0);
-      const lineTotal = Math.round(qty * price * 100) / 100;
-      const cleanEditedName = lineItem.name.trim();
-
-      // Check if linked to an existing item in the list
-      const existingIndex = lineItem.matchedItemId
-        ? workingItems.findIndex((w) => w.id === lineItem.matchedItemId)
-        : -1;
-
-      const historyEntry: PurchaseHistoryEntry = {
-        date: purchaseDate,
-        storeName: cleanStoreName,
-        unitPrice: price,
-        quantity: qty,
-        receiptId,
-        rawTicketName: lineItem.rawTicketName,
-      };
-
-      if (existingIndex !== -1) {
-        const existing = workingItems[existingIndex];
-        const sku = existing.skuCode || formatSkuCode(existing.seqNumber || existingIndex + 1);
-        const finalProductName =
-          payload.syncEditedNamesToList && cleanEditedName ? cleanEditedName : existing.name;
-        const prevHist = Array.isArray(existing.purchaseHistory) ? existing.purchaseHistory : [];
-
-        workingItems[existingIndex] = {
-          ...existing,
-          name: finalProductName,
-          quantity: qty,
-          unitPrice: price,
-          location: cleanStoreName,
-          category: lineItem.category || existing.category || 'General',
-          completed: true,
-          lastPurchasedDate: purchaseDate,
-          receiptId,
-          purchaseHistory: [historyEntry, ...prevHist.slice(0, 19)],
-          updatedAt: Date.now(),
-        };
-        receiptSavedItems.push({
-          name: cleanEditedName || existing.name,
-          rawTicketName: lineItem.rawTicketName,
-          quantity: qty,
-          unitPrice: price,
-          lineTotal,
-          category: lineItem.category || existing.category || 'General',
-          skuCode: sku,
-          matchedItemId: existing.id,
-        });
-      } else {
-        // Add as a new purchased item with next sequential #ID
-        const { seqNumber, skuCode } = getNextSequentialSku(workingItems);
-        const newItemId = `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
-        const newItem: ShoppingItem = {
-          id: newItemId,
-          seqNumber,
-          skuCode,
-          name: cleanEditedName,
-          quantity: qty,
-          unitPrice: price,
-          location: cleanStoreName,
-          category: lineItem.category.trim() || 'General',
-          completed: true,
-          lastPurchasedDate: purchaseDate,
-          receiptId,
-          purchaseHistory: [historyEntry],
+    if (next !== prev) {
+      const snaps = prev.filter((i) => i.completed).map((i) => ({ ...i }));
+      if (snaps.length > 0) {
+        pushUndo({
+          type: 'RESET_ITEMS',
           timestamp: Date.now(),
-          updatedAt: Date.now(),
-        };
-        workingItems = [newItem, ...workingItems];
-        receiptSavedItems.push({
-          name: newItem.name,
-          rawTicketName: lineItem.rawTicketName,
-          quantity: qty,
-          unitPrice: price,
-          lineTotal,
-          category: newItem.category,
-          skuCode,
-          matchedItemId: newItemId,
+          payload: { previousItems: snaps },
+          description: `Se resetearon ${snaps.length} productos a pendientes (sin borrar ninguno)`,
         });
       }
-    });
+    }
+  }, [applyItemsUpdate, pushUndo]);
 
-    const newReceipt: PurchaseReceipt = {
-      id: receiptId,
-      storeName: cleanStoreName,
-      storeAddress: payload.storeAddress || undefined,
-      date: purchaseDate,
-      receiptNumber: payload.receiptNumber || undefined,
-      items: receiptSavedItems,
-      total: payload.total,
-      imagePreview: payload.thumbnailDataUrl,
-      createdAt: Date.now(),
-    };
+  const handleReplenishItems = useCallback(
+    (ids: string[]) => {
+      if (!Array.isArray(ids) || ids.length === 0) return;
+      const idSet = new Set(ids);
+      const { prev, next } = applyItemsUpdate((current) => {
+        const hasMatchingCompleted = current.some(
+          (i) => i.completed && idSet.has(i.id)
+        );
+        if (!hasMatchingCompleted) return current;
 
-    setItems(ensureSequentialSkus(workingItems));
-    setReceipts((prev) => [newReceipt, ...prev]);
+        return current.map((i) =>
+          i.completed && idSet.has(i.id)
+            ? {
+                ...i,
+                completed: false,
+                lastPurchasedDate: undefined,
+                receiptId: undefined,
+                updatedAt: Date.now(),
+              }
+            : i
+        );
+      });
 
-    confetti({
-      particleCount: 70,
-      spread: 60,
-      origin: { y: 0.65 },
-    });
+      if (next !== prev) {
+        const snaps = prev
+          .filter((i) => i.completed && idSet.has(i.id))
+          .map((i) => ({ ...i }));
+        if (snaps.length > 0) {
+          pushUndo({
+            type: 'RESET_ITEMS',
+            timestamp: Date.now(),
+            payload: { previousItems: snaps },
+            description: `${snaps.length} ${snaps.length === 1 ? 'producto devuelto' : 'productos devueltos'} a pendientes`,
+          });
+        }
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
-    pushUndo({
-      type: 'ADD_ITEM',
-      timestamp: Date.now(),
-      payload: { id: '' },
-      description: `Ticket de "${cleanStoreName}" (${purchaseDate}) registrado por ${formatMoney(payload.total)}`,
-    });
-  };
+  // Process & Confirm Uploaded Receipt
+  const handleConfirmReceipt = useCallback(
+    (payload: {
+      storeName: string;
+      storeAddress: string;
+      date: string;
+      receiptNumber: string;
+      items: ReceiptLineItem[];
+      total: number;
+      thumbnailDataUrl?: string;
+      syncEditedNamesToList: boolean;
+    }) => {
+      const receiptId = `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const cleanStoreName = payload.storeName.trim() || 'General';
+      const purchaseDate = payload.date.trim() || new Date().toLocaleDateString('es-AR');
+
+      let workingItems = [...itemsRef.current];
+      const receiptSavedItems: PurchaseReceipt['items'] = [];
+
+      payload.items.forEach((lineItem, idx) => {
+        const qty = Math.max(0.01, Number(lineItem.quantity) || 1);
+        const price = Math.max(0, Number(lineItem.unitPrice) || 0);
+        const lineTotal = Math.round(qty * price * 100) / 100;
+        const cleanEditedName = lineItem.name.trim();
+
+        // Check if linked to an existing item in the list
+        const existingIndex = lineItem.matchedItemId
+          ? workingItems.findIndex((w) => w.id === lineItem.matchedItemId)
+          : -1;
+
+        const historyEntry: PurchaseHistoryEntry = {
+          date: purchaseDate,
+          storeName: cleanStoreName,
+          unitPrice: price,
+          quantity: qty,
+          receiptId,
+          rawTicketName: lineItem.rawTicketName,
+        };
+
+        if (existingIndex !== -1) {
+          const existing = workingItems[existingIndex];
+          const sku = existing.skuCode || formatSkuCode(existing.seqNumber || existingIndex + 1);
+          const finalProductName =
+            payload.syncEditedNamesToList && cleanEditedName ? cleanEditedName : existing.name;
+          const prevHist = Array.isArray(existing.purchaseHistory) ? existing.purchaseHistory : [];
+
+          workingItems[existingIndex] = {
+            ...existing,
+            name: finalProductName,
+            quantity: qty,
+            unitPrice: price,
+            location: cleanStoreName,
+            category: lineItem.category || existing.category || 'General',
+            completed: true,
+            lastPurchasedDate: purchaseDate,
+            receiptId,
+            purchaseHistory: [historyEntry, ...prevHist.slice(0, 19)],
+            updatedAt: Date.now(),
+          };
+          receiptSavedItems.push({
+            name: cleanEditedName || existing.name,
+            rawTicketName: lineItem.rawTicketName,
+            quantity: qty,
+            unitPrice: price,
+            lineTotal,
+            category: lineItem.category || existing.category || 'General',
+            skuCode: sku,
+            matchedItemId: existing.id,
+          });
+        } else {
+          // Add as a new purchased item with next sequential #ID
+          const { seqNumber, skuCode } = getNextSequentialSku(workingItems);
+          const newItemId = `item_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+          const newItem: ShoppingItem = {
+            id: newItemId,
+            seqNumber,
+            skuCode,
+            name: cleanEditedName,
+            quantity: qty,
+            unitPrice: price,
+            location: cleanStoreName,
+            category: lineItem.category.trim() || 'General',
+            completed: true,
+            lastPurchasedDate: purchaseDate,
+            receiptId,
+            purchaseHistory: [historyEntry],
+            timestamp: Date.now(),
+            updatedAt: Date.now(),
+          };
+          workingItems = [newItem, ...workingItems];
+          receiptSavedItems.push({
+            name: newItem.name,
+            rawTicketName: lineItem.rawTicketName,
+            quantity: qty,
+            unitPrice: price,
+            lineTotal,
+            category: newItem.category,
+            skuCode,
+            matchedItemId: newItemId,
+          });
+        }
+      });
+
+      const newReceipt: PurchaseReceipt = {
+        id: receiptId,
+        storeName: cleanStoreName,
+        storeAddress: payload.storeAddress || undefined,
+        date: purchaseDate,
+        receiptNumber: payload.receiptNumber || undefined,
+        items: receiptSavedItems,
+        total: payload.total,
+        imagePreview: payload.thumbnailDataUrl,
+        createdAt: Date.now(),
+      };
+
+      const previousItems = itemsRef.current.map((i) => ({ ...i }));
+      const previousReceipts = receiptsRef.current.map((r) => ({ ...r }));
+
+      applyItemsUpdate(() => ensureSequentialSkus(workingItems));
+      setReceipts((prev) => [newReceipt, ...prev]);
+
+      triggerConfetti({
+        particleCount: 70,
+        spread: 60,
+        origin: { y: 0.65 },
+      });
+
+      pushUndo({
+        type: 'RESTORE_SNAPSHOT',
+        timestamp: Date.now(),
+        payload: {
+          previousItems,
+          previousReceipts,
+        },
+        description: `Ticket de "${cleanStoreName}" (${purchaseDate}) registrado por ${formatMoney(payload.total)}`,
+      });
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
   // Update a saved receipt in History (and sync corrected names/prices to linked items in the main list)
-  const handleUpdateReceipt = (updatedReceipt: PurchaseReceipt) => {
-    setReceipts((prev) =>
-      prev.map((r) => (r.id === updatedReceipt.id ? updatedReceipt : r))
-    );
+  const handleUpdateReceipt = useCallback(
+    (updatedReceipt: PurchaseReceipt) => {
+      setReceipts((prev) =>
+        prev.map((r) => (r.id === updatedReceipt.id ? updatedReceipt : r))
+      );
 
-    setItems((prevItems) =>
-      prevItems.map((item) => {
-        // Match by matchedItemId or skuCode from the edited receipt
-        const editedLine = updatedReceipt.items.find(
-          (ri) =>
-            (ri.matchedItemId && ri.matchedItemId === item.id) ||
-            (ri.skuCode && ri.skuCode === item.skuCode && item.receiptId === updatedReceipt.id)
-        );
-        if (!editedLine) return item;
+      applyItemsUpdate((prevItems) =>
+        prevItems.map((item) => {
+          // Match by matchedItemId or skuCode from the edited receipt
+          const editedLine = updatedReceipt.items.find(
+            (ri) =>
+              (ri.matchedItemId && ri.matchedItemId === item.id) ||
+              (ri.skuCode && ri.skuCode === item.skuCode && item.receiptId === updatedReceipt.id)
+          );
+          if (!editedLine) return item;
 
-        return {
-          ...item,
-          name: editedLine.name.trim() || item.name,
-          category: editedLine.category.trim() || item.category,
-          quantity: editedLine.quantity > 0 ? editedLine.quantity : item.quantity,
-          unitPrice: editedLine.unitPrice >= 0 ? editedLine.unitPrice : item.unitPrice,
-          location: updatedReceipt.storeName.trim() || item.location,
-          lastPurchasedDate: updatedReceipt.date.trim() || item.lastPurchasedDate,
-          updatedAt: Date.now(),
-        };
-      })
-    );
-  };
+          return {
+            ...item,
+            name: editedLine.name.trim() || item.name,
+            category: editedLine.category.trim() || item.category,
+            quantity: editedLine.quantity > 0 ? editedLine.quantity : item.quantity,
+            unitPrice: editedLine.unitPrice >= 0 ? editedLine.unitPrice : item.unitPrice,
+            location: updatedReceipt.storeName.trim() || item.location,
+            lastPurchasedDate: updatedReceipt.date.trim() || item.lastPurchasedDate,
+            updatedAt: Date.now(),
+          };
+        })
+      );
+    },
+    [applyItemsUpdate]
+  );
 
-  const handleDeleteReceipt = (receiptId: string) => {
-    setReceipts((prev) => prev.filter((r) => r.id !== receiptId));
-  };
+  const handleDeleteReceipt = useCallback(
+    (receiptId: string) => {
+      const prevReceipts = receiptsRef.current;
+      const target = prevReceipts.find((r) => r.id === receiptId);
+      if (!target) return;
+
+      const snapshotReceipts = prevReceipts.map((r) => ({ ...r }));
+      const snapshotItems = itemsRef.current.map((i) => ({ ...i }));
+
+      setReceipts((prev) => prev.filter((r) => r.id !== receiptId));
+      pushUndo({
+        type: 'RESTORE_SNAPSHOT',
+        timestamp: Date.now(),
+        payload: {
+          previousItems: snapshotItems,
+          previousReceipts: snapshotReceipts,
+        },
+        description: `Ticket de "${target.storeName}" eliminado`,
+      });
+    },
+    [pushUndo]
+  );
+
+  const handleDismissUndo = useCallback(() => {
+    setLastUndoAction(null);
+  }, []);
 
   // Undo execution
-  const handleUndo = () => {
-    if (undoStack.length === 0) return;
-    const action = undoStack[undoStack.length - 1];
+  const handleUndo = useCallback(() => {
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const action = stack[stack.length - 1];
     setUndoStack((prev) => prev.slice(0, -1));
     setLastUndoAction(null);
 
     switch (action.type) {
       case 'ADD_ITEM':
         if (action.payload.id) {
-          setItems((prev) => prev.filter((i) => i.id !== action.payload.id));
+          applyItemsUpdate((prev) => prev.filter((i) => i.id !== action.payload.id));
         }
         break;
       case 'DELETE_ITEM': {
-        const restored = { ...action.payload.item };
-        const idx = action.payload.index;
-        setItems((prev) => {
-          const next = [...prev];
-          next.splice(idx, 0, restored);
-          return ensureSequentialSkus(next);
-        });
+        if (action.payload.previousItems) {
+          const snapshot = action.payload.previousItems.map((i) => ({ ...i }));
+          applyItemsUpdate(() => snapshot);
+        } else {
+          const restored = { ...action.payload.item };
+          const idx = action.payload.index;
+          applyItemsUpdate((prev) => {
+            const next = [...prev];
+            next.splice(idx, 0, restored);
+            return ensureSequentialSkus(next);
+          });
+        }
         break;
       }
       case 'UPDATE_ITEM':
-        setItems((prev) =>
+        applyItemsUpdate((prev) =>
           prev.map((i) =>
             i.id === action.payload.previousItem.id ? { ...action.payload.previousItem } : i
           )
         );
         break;
       case 'TOGGLE_COMPLETED':
-        setItems((prev) =>
+        applyItemsUpdate((prev) =>
           prev.map((i) =>
             i.id === action.payload.id
               ? {
@@ -619,25 +849,56 @@ export const App: React.FC = () => {
         break;
       case 'RESET_ITEMS': {
         const mapById = new Map(action.payload.previousItems.map((p) => [p.id, p]));
-        setItems((prev) =>
+        applyItemsUpdate((prev) =>
           prev.map((i) => (mapById.has(i.id) ? { ...mapById.get(i.id)! } : i))
         );
         break;
       }
       case 'CLEAR_COMPLETED':
-        setItems((prev) => ensureSequentialSkus([...prev, ...action.payload.items]));
+        applyItemsUpdate((prev) => ensureSequentialSkus([...prev, ...action.payload.items]));
         break;
+      case 'RESTORE_SNAPSHOT': {
+        const snapshot = action.payload.previousItems.map((i) => ({ ...i }));
+        applyItemsUpdate(() => snapshot);
+        if (action.payload.previousBudget !== undefined) {
+          setBudget(action.payload.previousBudget);
+        }
+        if (action.payload.previousReceipts !== undefined) {
+          setReceipts(action.payload.previousReceipts.map((r) => ({ ...r })));
+        }
+        if (action.payload.previousLocationOrder !== undefined) {
+          setLocationOrder([...action.payload.previousLocationOrder]);
+        }
+        if (action.payload.previousCollapsedGroups !== undefined) {
+          setCollapsedGroups([...action.payload.previousCollapsedGroups]);
+        }
+        if (action.payload.previousStoreCoordinates !== undefined) {
+          replaceStoredCoordinates(action.payload.previousStoreCoordinates);
+          setCoordsRevision((c) => c + 1);
+        }
+        if (action.payload.storeCoordsRollback) {
+          const { remove, restore } = action.payload.storeCoordsRollback;
+          if (remove) {
+            remove.forEach((storeName) => removeStoreCoordinate(storeName));
+          }
+          if (restore) {
+            restore.forEach(({ storeName, coord }) => saveStoreCoordinate(storeName, coord));
+          }
+          setCoordsRevision((c) => c + 1);
+        }
+        break;
+      }
     }
-  };
+  }, [applyItemsUpdate]);
 
   // Layout mode
-  const handleToggleLayout = (mode: 'list' | 'grid') => {
+  const handleToggleLayout = useCallback((mode: 'list' | 'grid') => {
     setLayoutMode(mode);
     saveStoredLayout(mode);
-  };
+  }, []);
 
   // Group Collapse (normalized so 100% of groups and sections can be collapsed/expanded cleanly)
-  const handleToggleGroupCollapse = (loc: string) => {
+  const handleToggleGroupCollapse = useCallback((loc: string) => {
     const targetNorm = normalizeLocKey(loc);
     setCollapsedGroups((prev) => {
       const exists = prev.some((l) => normalizeLocKey(l) === targetNorm);
@@ -646,88 +907,224 @@ export const App: React.FC = () => {
       }
       return [...prev, loc.trim()];
     });
-  };
+  }, []);
 
   // Reorder Locations
-  const handleReorderLocation = (direction: 'up' | 'down', targetLoc: string) => {
+  const handleReorderLocation = useCallback((direction: 'up' | 'down', targetLoc: string) => {
     const distinctLocs = Array.from(
-      new Set(items.map((i) => (i.location && i.location.trim()) || 'General'))
+      new Set(itemsRef.current.map((i) => (i.location && i.location.trim()) || 'General'))
     );
-    const fullOrder = [...locationOrder];
-    distinctLocs.forEach((l) => {
-      if (!fullOrder.some((existing) => normalizeLocKey(existing) === normalizeLocKey(l))) {
-        fullOrder.push(l);
-      }
+    setLocationOrder((prevOrder) => {
+      const fullOrder = [...prevOrder];
+      distinctLocs.forEach((l) => {
+        if (!fullOrder.some((existing) => normalizeLocKey(existing) === normalizeLocKey(l))) {
+          fullOrder.push(l);
+        }
+      });
+
+      const index = fullOrder.findIndex((l) => normalizeLocKey(l) === normalizeLocKey(targetLoc));
+      if (index === -1) return prevOrder;
+      const targetIdx = direction === 'up' ? index - 1 : index + 1;
+      if (targetIdx < 0 || targetIdx >= fullOrder.length) return prevOrder;
+
+      const temp = fullOrder[index];
+      fullOrder[index] = fullOrder[targetIdx];
+      fullOrder[targetIdx] = temp;
+
+      return fullOrder;
     });
-
-    const index = fullOrder.findIndex((l) => normalizeLocKey(l) === normalizeLocKey(targetLoc));
-    if (index === -1) return;
-    const targetIdx = direction === 'up' ? index - 1 : index + 1;
-    if (targetIdx < 0 || targetIdx >= fullOrder.length) return;
-
-    const temp = fullOrder[index];
-    fullOrder[index] = fullOrder[targetIdx];
-    fullOrder[targetIdx] = temp;
-
-    setLocationOrder(fullOrder);
-  };
+  }, []);
 
   // Theme Toggle
-  const handleToggleTheme = () => {
+  const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
-  };
+  }, []);
 
   // Print
-  const handlePrint = () => {
+  const handlePrint = useCallback(() => {
     window.print();
-  };
+  }, []);
 
-  // File Import (.json, .csv)
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // File Import (.json, .csv) with dynamic loading
+  const handleFileChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (!content) return;
+      const reader = new FileReader();
+      reader.onload = async (event) => {
+        const content = event.target?.result as string;
+        if (!content) {
+          setImportFeedback({
+            type: 'error',
+            message: 'El archivo seleccionado está vacío o no se pudo leer.',
+          });
+          return;
+        }
 
-      if (file.name.endsWith('.csv')) {
-        const res = importCSV(content);
-        if (res.success && res.items.length > 0) {
-          setItems(ensureSequentialSkus(res.items));
-          pushUndo({
-            type: 'ADD_ITEM',
-            timestamp: Date.now(),
-            payload: { id: '' },
-            description: `¡${res.items.length} productos importados desde CSV!`,
+        try {
+          const { importCSV, importJSON } = await import('./utils/exportImport');
+
+          if (file.name.toLowerCase().endsWith('.csv')) {
+            const res = importCSV(content);
+            if (res.success && res.items.length > 0) {
+              const previousItems = itemsRef.current.map((i) => ({ ...i }));
+              applyItemsUpdate(() => ensureSequentialSkus(res.items));
+              setImportFeedback({
+                type: 'success',
+                message: `¡${res.items.length} productos importados desde CSV!`,
+              });
+              pushUndo({
+                type: 'RESTORE_SNAPSHOT',
+                timestamp: Date.now(),
+                payload: { previousItems },
+                description: `¡${res.items.length} productos importados desde CSV!`,
+              });
+            } else {
+              setImportFeedback({
+                type: 'error',
+                message:
+                  res.error ||
+                  'No se encontraron productos válidos en el archivo CSV.',
+              });
+            }
+          } else {
+            const res = importJSON(content);
+            if (res.success) {
+              const previousItems = itemsRef.current.map((i) => ({ ...i }));
+              const previousBudget = res.budget > 0 ? budgetRef.current : undefined;
+              const previousReceipts =
+                res.receipts !== undefined
+                  ? receiptsRef.current.map((r) => ({ ...r }))
+                  : undefined;
+              const previousLocationOrder =
+                res.locationOrder !== undefined
+                  ? [...locationOrderRef.current]
+                  : undefined;
+              const previousStoreCoordinates =
+                res.storeCoordinates !== undefined
+                  ? loadStoredCoordinates()
+                  : undefined;
+
+              applyItemsUpdate(() => ensureSequentialSkus(res.items));
+              if (res.budget > 0) setBudget(res.budget);
+              if (res.receipts !== undefined) {
+                setReceipts(res.receipts);
+              }
+              if (res.locationOrder !== undefined) {
+                setLocationOrder(res.locationOrder);
+              }
+              if (res.storeCoordinates !== undefined) {
+                replaceStoredCoordinates(res.storeCoordinates);
+                setCoordsRevision((c) => c + 1);
+              }
+
+              setImportFeedback({
+                type: 'success',
+                message: `¡${res.items.length} productos importados desde JSON!`,
+              });
+              pushUndo({
+                type: 'RESTORE_SNAPSHOT',
+                timestamp: Date.now(),
+                payload: {
+                  previousItems,
+                  ...(previousBudget !== undefined ? { previousBudget } : {}),
+                  ...(previousReceipts !== undefined ? { previousReceipts } : {}),
+                  ...(previousLocationOrder !== undefined ? { previousLocationOrder } : {}),
+                  ...(previousStoreCoordinates !== undefined
+                    ? { previousStoreCoordinates }
+                    : {}),
+                },
+                description: `¡${res.items.length} productos importados desde JSON!`,
+              });
+            } else {
+              setImportFeedback({
+                type: 'error',
+                message:
+                  res.error || 'No se pudo importar el archivo JSON: formato inválido.',
+              });
+            }
+          }
+        } catch {
+          setImportFeedback({
+            type: 'error',
+            message: 'Ocurrió un error inesperado al procesar el archivo importado.',
           });
         }
-      } else {
-        const res = importJSON(content);
-        if (res.success) {
-          setItems(ensureSequentialSkus(res.items));
-          if (res.budget > 0) setBudget(res.budget);
-          pushUndo({
-            type: 'ADD_ITEM',
-            timestamp: Date.now(),
-            payload: { id: '' },
-            description: `¡${res.items.length} productos importados desde JSON!`,
-          });
-        }
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
-  const handleImportClick = () => {
+  const handleImportClick = useCallback(() => {
     const input = document.getElementById('importFileInput') as HTMLInputElement;
     input?.click();
-  };
+  }, []);
+
+  const handleOpenReceiptScanner = useCallback(() => {
+    setIsReceiptScannerOpen(true);
+  }, []);
+
+  const handleCloseReceiptScanner = useCallback(() => {
+    setIsReceiptScannerOpen(false);
+  }, []);
+
+  const handleOpenShare = useCallback(() => {
+    setIsShareOpen(true);
+  }, []);
+
+  const handleCloseShare = useCallback(() => {
+    setIsShareOpen(false);
+  }, []);
+
+  const handleOpenExport = useCallback(() => {
+    setIsExportOpen(true);
+  }, []);
+
+  const handleCloseExport = useCallback(() => {
+    setIsExportOpen(false);
+  }, []);
+
+  const handleOpenReplenish = useCallback(() => {
+    setIsReplenishOpen(true);
+  }, []);
+
+  const handleCloseReplenish = useCallback(() => {
+    setIsReplenishOpen(false);
+  }, []);
+
+  const handleOpenPriceHistory = useCallback((item: ShoppingItem) => {
+    setPriceHistoryItem(item);
+  }, []);
+
+  const handleClosePriceHistory = useCallback(() => {
+    setPriceHistoryItem(null);
+  }, []);
+
+  const handleOpenEditStore = useCallback((store: string) => {
+    setEditStoreModalName(store);
+  }, []);
+
+  const handleCloseEditStore = useCallback(() => {
+    setEditStoreModalName(null);
+  }, []);
+
+  const handleStartMapPicker = useCallback((store: string) => {
+    setPickerStore(store);
+  }, []);
+
+  const handleCancelPicker = useCallback(() => {
+    setPickerStore(null);
+  }, []);
+
+  const handleLocationSaved = useCallback(() => {
+    setCoordsRevision((c) => c + 1);
+  }, []);
 
   // Map Picker coordinates picked callback
-  const handleCoordPicked = (storeName: string, lat: number, lng: number) => {
+  const handleCoordPicked = useCallback((storeName: string, lat: number, lng: number) => {
     saveStoreCoordinate(storeName, {
       lat: Math.round(lat * 1e6) / 1e6,
       lng: Math.round(lng * 1e6) / 1e6,
@@ -737,116 +1134,194 @@ export const App: React.FC = () => {
     });
     setPickerStore(null);
     setOrigin(refreshOrigin());
-    setItems((prev) => [...prev]);
-  };
+    setCoordsRevision((c) => c + 1);
+  }, []);
 
-  // Conteo de grupos de duplicados para la pestaña de navegación
-  const duplicateCount = useMemo(() => detectDuplicateGroups(items).length, [items]);
+  // Detección compartida de grupos de duplicados para NavigationTabs y ManageView
+  const duplicateGroups = useMemo(() => detectDuplicateGroups(items), [items]);
+  const duplicateCount = duplicateGroups.length;
+
+  const activePriceHistoryItem = useMemo(() => {
+    if (!priceHistoryItem) return null;
+    return items.find((i) => i.id === priceHistoryItem.id) ?? priceHistoryItem;
+  }, [items, priceHistoryItem]);
+
+  const exportStoreCoordinates = useMemo(
+    () => (isExportOpen ? loadStoredCoordinates() : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isExportOpen, coordsRevision]
+  );
 
   // Fusión de productos duplicados
-  const handleMergeItems = (primaryId: string, duplicateId: string) => {
-    const prim = items.find((i) => i.id === primaryId);
-    const sec = items.find((i) => i.id === duplicateId);
-    if (!prim || !sec) return;
+  const handleMergeItems = useCallback(
+    (primaryId: string, duplicateId: string) => {
+      const { prev, next } = applyItemsUpdate((current) => {
+        const prim = current.find((i) => i.id === primaryId);
+        const sec = current.find((i) => i.id === duplicateId);
+        if (!prim || !sec) return current;
 
-    const merged = mergeTwoProducts(prim, sec);
-    setItems((prev) => {
-      const remaining = prev
-        .filter((i) => i.id !== duplicateId)
-        .map((i) => (i.id === primaryId ? merged : i));
-      return recompactSequentialSkus(remaining);
-    });
+        const merged = mergeTwoProducts(prim, sec);
+        const remaining = current
+          .filter((i) => i.id !== duplicateId)
+          .map((i) => (i.id === primaryId ? merged : i));
+        return recompactSequentialSkus(remaining);
+      });
 
-    pushUndo({
-      type: 'UPDATE_ITEM',
-      timestamp: Date.now(),
-      payload: { previousItem: { ...prim } },
-      description: `Se fusionó duplicado en ${merged.skuCode || ''} "${merged.name}"`,
-    });
-  };
+      if (next !== prev) {
+        const merged = next.find((i) => i.id === primaryId);
+        if (merged) {
+          pushUndo({
+            type: 'RESTORE_SNAPSHOT',
+            timestamp: Date.now(),
+            payload: { previousItems: prev.map((i) => ({ ...i })) },
+            description: `Se fusionó duplicado en ${merged.skuCode || ''} "${merged.name}"`,
+          });
+        }
+      }
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
   // Renumerar y compactar todos los IDs consecutivamente (1 a N) sin huecos
-  const handleRecompactSkus = () => {
-    setItems((prev) => recompactSequentialSkus(prev));
-    pushUndo({
-      type: 'UPDATE_ITEM',
-      timestamp: Date.now(),
-      payload: { previousItem: items[0] },
-      description: `Se renumeraron los #IDs consecutivamente (1 a ${items.length})`,
+  const handleRecompactSkus = useCallback(() => {
+    const { prev, next } = applyItemsUpdate((current) => {
+      if (current.length === 0) return current;
+      const recompacted = recompactSequentialSkus(current);
+      const changed =
+        recompacted.length !== current.length ||
+        recompacted.some((item, idx) => item !== current[idx]);
+      return changed ? recompacted : current;
     });
-  };
+
+    if (next !== prev) {
+      pushUndo({
+        type: 'RESTORE_SNAPSHOT',
+        timestamp: Date.now(),
+        payload: { previousItems: prev.map((i) => ({ ...i })) },
+        description: `Se renumeraron los #IDs consecutivamente (1 a ${prev.length})`,
+      });
+    }
+  }, [applyItemsUpdate, pushUndo]);
 
   // Renombrar comercio y propagar a todos sus productos y coordenadas
-  const handleRenameStore = (oldName: string, newName: string) => {
-    const cleanOld = oldName.trim();
-    const cleanNew = newName.trim();
-    if (!cleanOld || !cleanNew || cleanOld.toLowerCase() === cleanNew.toLowerCase()) return;
+  const handleRenameStore = useCallback(
+    (oldName: string, newName: string) => {
+      const cleanOld = oldName.trim();
+      const cleanNew = newName.trim();
+      if (!cleanOld || !cleanNew || cleanOld.toLowerCase() === cleanNew.toLowerCase()) return;
 
-    setItems((prev) =>
-      prev.map((i) =>
-        (i.location || '').trim().toLowerCase() === cleanOld.toLowerCase()
-          ? { ...i, location: cleanNew, updatedAt: Date.now() }
-          : i
-      )
-    );
+      const prevLocationOrder = [...locationOrderRef.current];
+      const prevCollapsedGroups = [...collapsedGroupsRef.current];
+      const coords = loadStoredCoordinates();
+      const oldKey = normalizeStoreKey(cleanOld);
+      const newKey = normalizeStoreKey(cleanNew);
+      const prevOldCoord = coords[oldKey];
+      const prevNewCoord = coords[newKey];
 
-    setLocationOrder((prev) =>
-      prev.map((loc) => (loc.trim().toLowerCase() === cleanOld.toLowerCase() ? cleanNew : loc))
-    );
+      const { prev } = applyItemsUpdate((current) =>
+        current.map((i) =>
+          (i.location || '').trim().toLowerCase() === cleanOld.toLowerCase()
+            ? { ...i, location: cleanNew, updatedAt: Date.now() }
+            : i
+        )
+      );
 
-    setCollapsedGroups((prev) =>
-      prev.map((loc) => (loc.trim().toLowerCase() === cleanOld.toLowerCase() ? cleanNew : loc))
-    );
+      setLocationOrder((prevOrder) =>
+        prevOrder.map((loc) =>
+          loc.trim().toLowerCase() === cleanOld.toLowerCase() ? cleanNew : loc
+        )
+      );
 
-    const coords = loadStoredCoordinates();
-    const oldKey = normalizeStoreKey(cleanOld);
-    if (coords[oldKey]) {
-      saveStoreCoordinate(cleanNew, {
-        ...coords[oldKey],
-        displayName: cleanNew,
+      setCollapsedGroups((prevGroups) =>
+        prevGroups.map((loc) =>
+          loc.trim().toLowerCase() === cleanOld.toLowerCase() ? cleanNew : loc
+        )
+      );
+
+      if (prevOldCoord) {
+        saveStoreCoordinate(cleanNew, {
+          ...prevOldCoord,
+          displayName: cleanNew,
+        });
+        removeStoreCoordinate(cleanOld);
+        setCoordsRevision((c) => c + 1);
+      }
+
+      const storeCoordsRollback = prevOldCoord
+        ? {
+            restore: [
+              { storeName: cleanOld, coord: prevOldCoord },
+              ...(prevNewCoord ? [{ storeName: cleanNew, coord: prevNewCoord }] : []),
+            ],
+            ...(prevNewCoord ? {} : { remove: [cleanNew] }),
+          }
+        : undefined;
+
+      pushUndo({
+        type: 'RESTORE_SNAPSHOT',
+        timestamp: Date.now(),
+        payload: {
+          previousItems: prev.map((i) => ({ ...i })),
+          previousLocationOrder: prevLocationOrder,
+          previousCollapsedGroups: prevCollapsedGroups,
+          ...(storeCoordsRollback ? { storeCoordsRollback } : {}),
+        },
+        description: `Se renombró comercio "${cleanOld}" a "${cleanNew}"`,
       });
-      removeStoreCoordinate(cleanOld);
-    }
-
-    pushUndo({
-      type: 'UPDATE_ITEM',
-      timestamp: Date.now(),
-      payload: { previousItem: items[0] },
-      description: `Se renombró comercio "${cleanOld}" a "${cleanNew}"`,
-    });
-  };
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
   // Fusionar comercio en otro existente
-  const handleMergeStores = (sourceStoreName: string, targetStoreName: string) => {
-    const cleanSrc = sourceStoreName.trim();
-    const cleanTgt = targetStoreName.trim();
-    if (!cleanSrc || !cleanTgt || cleanSrc.toLowerCase() === cleanTgt.toLowerCase()) return;
+  const handleMergeStores = useCallback(
+    (sourceStoreName: string, targetStoreName: string) => {
+      const cleanSrc = sourceStoreName.trim();
+      const cleanTgt = targetStoreName.trim();
+      if (!cleanSrc || !cleanTgt || cleanSrc.toLowerCase() === cleanTgt.toLowerCase()) return;
 
-    setItems((prev) =>
-      prev.map((i) =>
-        (i.location || '').trim().toLowerCase() === cleanSrc.toLowerCase()
-          ? { ...i, location: cleanTgt, updatedAt: Date.now() }
-          : i
-      )
-    );
+      const prevLocationOrder = [...locationOrderRef.current];
+      const prevCollapsedGroups = [...collapsedGroupsRef.current];
+      const coords = loadStoredCoordinates();
+      const srcKey = normalizeStoreKey(cleanSrc);
+      const prevSrcCoord = coords[srcKey];
 
-    setLocationOrder((prev) =>
-      prev.filter((loc) => loc.trim().toLowerCase() !== cleanSrc.toLowerCase())
-    );
+      const { prev } = applyItemsUpdate((current) =>
+        current.map((i) =>
+          (i.location || '').trim().toLowerCase() === cleanSrc.toLowerCase()
+            ? { ...i, location: cleanTgt, updatedAt: Date.now() }
+            : i
+        )
+      );
 
-    setCollapsedGroups((prev) =>
-      prev.filter((loc) => loc.trim().toLowerCase() !== cleanSrc.toLowerCase())
-    );
+      setLocationOrder((prevOrder) =>
+        prevOrder.filter((loc) => loc.trim().toLowerCase() !== cleanSrc.toLowerCase())
+      );
 
-    removeStoreCoordinate(cleanSrc);
+      setCollapsedGroups((prevGroups) =>
+        prevGroups.filter((loc) => loc.trim().toLowerCase() !== cleanSrc.toLowerCase())
+      );
 
-    pushUndo({
-      type: 'UPDATE_ITEM',
-      timestamp: Date.now(),
-      payload: { previousItem: items[0] },
-      description: `Se unificó "${cleanSrc}" en "${cleanTgt}"`,
-    });
-  };
+      removeStoreCoordinate(cleanSrc);
+      if (prevSrcCoord) {
+        setCoordsRevision((c) => c + 1);
+      }
+
+      pushUndo({
+        type: 'RESTORE_SNAPSHOT',
+        timestamp: Date.now(),
+        payload: {
+          previousItems: prev.map((i) => ({ ...i })),
+          previousLocationOrder: prevLocationOrder,
+          previousCollapsedGroups: prevCollapsedGroups,
+          ...(prevSrcCoord
+            ? { storeCoordsRollback: { restore: [{ storeName: cleanSrc, coord: prevSrcCoord }] } }
+            : {}),
+        },
+        description: `Se unificó "${cleanSrc}" en "${cleanTgt}"`,
+      });
+    },
+    [applyItemsUpdate, pushUndo]
+  );
 
   return (
     <div className={`container ${currentView === 'map' ? 'map-panoramic-mode' : ''}`}>
@@ -861,15 +1336,15 @@ export const App: React.FC = () => {
           isOnline={isOnline}
           theme={theme}
           onToggleTheme={handleToggleTheme}
-          onOpenReceiptScanner={() => setIsReceiptScannerOpen(true)}
+          onOpenReceiptScanner={handleOpenReceiptScanner}
           receiptsCount={receipts.length}
           totalItemsCount={items.length}
-          pendingCount={items.filter((i) => !i.completed).length}
+          pendingCount={pendingCount}
           totalPendingAmount={metrics.totalPending}
           totalSpentAmount={metrics.totalSpent}
-          onOpenShare={() => setIsShareOpen(true)}
+          onOpenShare={handleOpenShare}
           onPrint={handlePrint}
-          onExport={() => setIsExportOpen(true)}
+          onExport={handleOpenExport}
           onImportClick={handleImportClick}
           onFileChange={handleFileChange}
         />
@@ -906,112 +1381,236 @@ export const App: React.FC = () => {
             onSetCollapsedGroups={setCollapsedGroups}
             onReorderLocation={handleReorderLocation}
             grandTotalPending={metrics.totalPending}
-            onOpenReceiptScanner={() => setIsReceiptScannerOpen(true)}
+            onOpenReceiptScanner={handleOpenReceiptScanner}
+            distinctLocations={distinctLocations}
+            distinctCategories={distinctCategories}
+            budget={budget}
+            totalSpent={metrics.totalSpent}
+            onOpenReplenish={handleOpenReplenish}
+            onOpenPriceHistory={handleOpenPriceHistory}
           />
         )}
 
         {currentView === 'stats' && (
-          <Suspense fallback={<ViewFallback />}>
-            <StatsView
-              items={items}
-              budget={budget}
-              onBudgetChange={setBudget}
-              metrics={metrics}
-              onResetAllCompleted={handleResetAllCompleted}
-              onResetItem={handleResetProduct}
-              onToggleCompleted={handleToggleCompleted}
-              receipts={receipts}
-              onOpenReceiptScanner={() => setIsReceiptScannerOpen(true)}
-              onDeleteReceipt={handleDeleteReceipt}
-              theme={theme}
-            />
-          </Suspense>
+          <ViewErrorBoundary
+            sectionName="Estadísticas Financieras"
+            onBackToList={() => setCurrentView('list')}
+          >
+            <Suspense fallback={<ViewFallback />}>
+              <StatsView
+                items={items}
+                budget={budget}
+                onBudgetChange={setBudget}
+                metrics={metrics}
+                onResetAllCompleted={handleResetAllCompleted}
+                onResetItem={handleResetProduct}
+                onToggleCompleted={handleToggleCompleted}
+                receipts={receipts}
+                onOpenReceiptScanner={handleOpenReceiptScanner}
+                onDeleteReceipt={handleDeleteReceipt}
+                onOpenPriceHistory={handleOpenPriceHistory}
+                theme={theme}
+              />
+            </Suspense>
+          </ViewErrorBoundary>
         )}
 
         {currentView === 'map' && (
-          <Suspense fallback={<ViewFallback />}>
-            <MapView
-              items={items}
-              origin={origin}
-              onOriginChange={setOrigin}
-              tripsData={tripsData}
-              onTripsDataChange={setTripsData}
-              theme={theme}
-              onEditStoreLocation={(store) => setEditStoreModalName(store)}
-              pickerStore={pickerStore}
-              onCancelPicker={() => setPickerStore(null)}
-              onCoordPicked={handleCoordPicked}
-              onToggleCompleted={handleToggleCompleted}
-            />
-          </Suspense>
+          <ViewErrorBoundary
+            sectionName="Ruta en Mapa"
+            onBackToList={() => setCurrentView('list')}
+          >
+            <Suspense fallback={<ViewFallback />}>
+              <MapView
+                items={items}
+                origin={origin}
+                onOriginChange={setOrigin}
+                tripsData={tripsData}
+                onTripsDataChange={setTripsData}
+                theme={theme}
+                coordsRevision={coordsRevision}
+                onEditStoreLocation={handleOpenEditStore}
+                pickerStore={pickerStore}
+                onCancelPicker={handleCancelPicker}
+                onCoordPicked={handleCoordPicked}
+                onToggleCompleted={handleToggleCompleted}
+              />
+            </Suspense>
+          </ViewErrorBoundary>
         )}
 
         {currentView === 'manage' && (
-          <ManageView
-            items={items}
-            onUpdateItem={handleUpdateItem}
-            onDeleteItem={handleDeleteItem}
-            onAddItem={handleAddItem}
-            onMergeItems={handleMergeItems}
-            onRecompactSkus={handleRecompactSkus}
-            onRenameStore={handleRenameStore}
-            onMergeStores={handleMergeStores}
-            onEditStoreLocation={(store) => setEditStoreModalName(store)}
-            theme={theme}
-          />
+          <ViewErrorBoundary
+            sectionName="Catálogo y Locales"
+            onBackToList={() => setCurrentView('list')}
+          >
+            <Suspense fallback={<ViewFallback />}>
+              <ManageView
+                items={items}
+                duplicateGroups={duplicateGroups}
+                coordsRevision={coordsRevision}
+                onUpdateItem={handleUpdateItem}
+                onDeleteItem={handleDeleteItem}
+                onAddItem={handleAddItem}
+                onMergeItems={handleMergeItems}
+                onRecompactSkus={handleRecompactSkus}
+                onRenameStore={handleRenameStore}
+                onMergeStores={handleMergeStores}
+                onEditStoreLocation={handleOpenEditStore}
+                onOpenPriceHistory={handleOpenPriceHistory}
+                theme={theme}
+              />
+            </Suspense>
+          </ViewErrorBoundary>
         )}
       </main>
 
       {/* Modals & Popups */}
       {isReceiptScannerOpen && (
-        <Suspense fallback={null}>
-          <ReceiptScannerModal
-            isOpen={isReceiptScannerOpen}
-            onClose={() => setIsReceiptScannerOpen(false)}
-            items={items}
-            receipts={receipts}
-            distinctLocations={distinctLocations}
-            distinctCategories={distinctCategories}
-            onConfirmReceipt={handleConfirmReceipt}
-            onUpdateReceipt={handleUpdateReceipt}
-            onDeleteReceipt={handleDeleteReceipt}
-          />
-        </Suspense>
+        <ViewErrorBoundary
+          sectionName="Escáner de Tickets"
+          onBackToList={() => {
+            setIsReceiptScannerOpen(false);
+            setCurrentView('list');
+          }}
+        >
+          <Suspense fallback={null}>
+            <ReceiptScannerModal
+              isOpen={isReceiptScannerOpen}
+              onClose={handleCloseReceiptScanner}
+              items={items}
+              receipts={receipts}
+              distinctLocations={distinctLocations}
+              distinctCategories={distinctCategories}
+              onConfirmReceipt={handleConfirmReceipt}
+              onUpdateReceipt={handleUpdateReceipt}
+              onDeleteReceipt={handleDeleteReceipt}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
 
       {isShareOpen && (
-        <Suspense fallback={null}>
-          <ShareModal items={items} isOpen={isShareOpen} onClose={() => setIsShareOpen(false)} />
-        </Suspense>
+        <ViewErrorBoundary
+          sectionName="Compartir Lista"
+          onBackToList={() => {
+            setIsShareOpen(false);
+            setCurrentView('list');
+          }}
+        >
+          <Suspense fallback={null}>
+            <ShareModal
+              items={items}
+              isOpen={isShareOpen}
+              onClose={handleCloseShare}
+              distinctLocations={distinctLocations}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
 
       {isExportOpen && (
-        <Suspense fallback={null}>
-          <ExportModal
-            items={items}
-            budget={budget}
-            isOpen={isExportOpen}
-            onClose={() => setIsExportOpen(false)}
-          />
-        </Suspense>
+        <ViewErrorBoundary
+          sectionName="Exportar Respaldo"
+          onBackToList={() => {
+            setIsExportOpen(false);
+            setCurrentView('list');
+          }}
+        >
+          <Suspense fallback={null}>
+            <ExportModal
+              items={items}
+              budget={budget}
+              isOpen={isExportOpen}
+              onClose={handleCloseExport}
+              receipts={receipts}
+              locationOrder={locationOrder}
+              storeCoordinates={exportStoreCoordinates}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
+      )}
+
+      {isReplenishOpen && (
+        <ViewErrorBoundary
+          sectionName="Reponer Habituales"
+          onBackToList={() => {
+            setIsReplenishOpen(false);
+            setCurrentView('list');
+          }}
+        >
+          <Suspense fallback={null}>
+            <ReplenishModal
+              items={items}
+              isOpen={isReplenishOpen}
+              onClose={handleCloseReplenish}
+              onReplenishItems={handleReplenishItems}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
+      )}
+
+      {activePriceHistoryItem && (
+        <ViewErrorBoundary
+          sectionName="Historial de Precios"
+          onBackToList={() => {
+            setPriceHistoryItem(null);
+            setCurrentView('list');
+          }}
+        >
+          <Suspense fallback={null}>
+            <PriceHistoryModal
+              item={activePriceHistoryItem}
+              isOpen={Boolean(activePriceHistoryItem)}
+              onClose={handleClosePriceHistory}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
       )}
 
       {editStoreModalName && (
-        <ModalEditStoreLocation
-          storeName={editStoreModalName}
-          onClose={() => setEditStoreModalName(null)}
-          onStartMapPicker={(store) => setPickerStore(store)}
-          onLocationSaved={() => {
-            setItems((prev) => [...prev]);
+        <ViewErrorBoundary
+          sectionName="Ubicación de Comercio"
+          onBackToList={() => {
+            setEditStoreModalName(null);
+            setCurrentView('list');
           }}
-        />
+        >
+          <Suspense fallback={null}>
+            <ModalEditStoreLocation
+              storeName={editStoreModalName}
+              onClose={handleCloseEditStore}
+              onStartMapPicker={handleStartMapPicker}
+              onLocationSaved={handleLocationSaved}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
+      )}
+
+      {/* Notificación de Importación */}
+      {importFeedback && (
+        <div
+          className={`import-feedback-toast ${importFeedback.type === 'error' ? 'is-error' : 'is-success'}`}
+          role={importFeedback.type === 'error' ? 'alert' : 'status'}
+          aria-live="assertive"
+        >
+          <span>{importFeedback.message}</span>
+          <button
+            type="button"
+            className="import-feedback-close"
+            aria-label="Cerrar notificación de importación"
+            onClick={() => setImportFeedback(null)}
+          >
+            ✕
+          </button>
+        </div>
       )}
 
       {/* Undo Toast */}
       <UndoToast
         lastAction={lastUndoAction}
         onUndo={handleUndo}
-        onDismiss={() => setLastUndoAction(null)}
+        onDismiss={handleDismissUndo}
       />
 
       {/* Live Region for Screen Readers */}

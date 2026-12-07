@@ -157,5 +157,35 @@ describe('exportImport utility suite', () => {
       assert.strictEqual(headerResult.success, false);
       assert.match(headerResult.error || '', /Cabeceras CSV incompatibles/);
     });
+
+    it('interpreta números con coma decimal, separador de miles y símbolo $ en CSV (formato español/argentino)', () => {
+      const localeCSV =
+        'id,skuCode,name,quantity,unitPrice,category,location,completed,timestamp\r\n' +
+        '1,#001,Queso,"1,5","2500,75",Lácteos,Super,false,100\r\n' +
+        '2,#002,Carne,"2,25","1.250,50",Carnicería,Super,false,100\r\n' +
+        '3,#003,Aceite,1,"$ 2.500,75",Despensa,Super,false,100\r\n' +
+        '4,#004,Sal,,-50,Despensa,Super,false,100\r\n' +
+        '5,#005,Pimienta,-2,,Despensa,Super,false,100';
+
+      const imported = importCSV(localeCSV);
+      assert.strictEqual(imported.success, true);
+      assert.strictEqual(imported.items.length, 5);
+
+      assert.strictEqual(imported.items[0].quantity, 1.5);
+      assert.strictEqual(imported.items[0].unitPrice, 2500.75);
+
+      assert.strictEqual(imported.items[1].quantity, 2.25);
+      assert.strictEqual(imported.items[1].unitPrice, 1250.5);
+
+      assert.strictEqual(imported.items[2].quantity, 1);
+      assert.strictEqual(imported.items[2].unitPrice, 2500.75);
+
+      // Vacíos y negativos aplican defaults seguros (quantity=1, unitPrice=0)
+      assert.strictEqual(imported.items[3].quantity, 1);
+      assert.strictEqual(imported.items[3].unitPrice, 0);
+
+      assert.strictEqual(imported.items[4].quantity, 1);
+      assert.strictEqual(imported.items[4].unitPrice, 0);
+    });
   });
 });

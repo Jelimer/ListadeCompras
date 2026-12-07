@@ -6,23 +6,7 @@ import {
   RankedProductItem,
 } from '../types';
 import { formatSkuCode } from './storage';
-
-const PENDING_LOCATION_NAMES = [
-  'por averiguar',
-  'por definir',
-  'sin asignar',
-  'sin lugar',
-  'a averiguar',
-  'averiguar',
-  'pendiente',
-  'sin tienda',
-  'indefinido',
-];
-
-function isPendingLoc(locName?: string): boolean {
-  if (!locName) return true;
-  return PENDING_LOCATION_NAMES.includes(locName.trim().toLowerCase());
-}
+import { isPendingLocationName } from './locations';
 
 export function calculateMetrics(items: ShoppingItem[] = [], budget: number = 0): FinancialMetrics {
   let centsPending = 0;
@@ -159,7 +143,7 @@ export function calculateDetailedAnalytics(
     } else {
       pendingProducts++;
       pendingUnits += qty;
-      if (isPendingLoc(loc)) {
+      if (isPendingLocationName(loc)) {
         unassignedProducts++;
       }
     }

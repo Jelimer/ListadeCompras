@@ -3,6 +3,21 @@ const arCurrencyFormatter = new Intl.NumberFormat('es-AR', {
   maximumFractionDigits: 2,
 });
 
+const numberFormatterCache = new Map<string, Intl.NumberFormat>();
+
+function getNumberFormatter(minDecimals: number, maxDecimals: number): Intl.NumberFormat {
+  const key = `${minDecimals}_${maxDecimals}`;
+  let formatter = numberFormatterCache.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('es-AR', {
+      minimumFractionDigits: minDecimals,
+      maximumFractionDigits: maxDecimals,
+    });
+    numberFormatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
 /**
  * Formatea un número con punto (.) para miles y coma (,) para decimales (ej: 1.250,50)
  */
@@ -34,10 +49,7 @@ export function formatNumber(
 ): string {
   const num = Number(value);
   if (isNaN(num) || !isFinite(num)) return '0';
-  return new Intl.NumberFormat('es-AR', {
-    minimumFractionDigits: minDecimals,
-    maximumFractionDigits: maxDecimals,
-  }).format(num);
+  return getNumberFormatter(minDecimals, maxDecimals).format(num);
 }
 
 /**

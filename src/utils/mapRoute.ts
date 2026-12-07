@@ -7,29 +7,15 @@ import {
   saveStoredOrigin,
   normalizeStoreKey,
 } from './storage';
+import { isPendingLocationName } from './locations';
 
 const CIRCUITY_FACTOR = 1.25;
 const AVERAGE_SPEED_KMH = 30;
 const EARTH_RADIUS_KM = 6371;
 const MAX_GOOGLE_MAPS_WAYPOINTS = 9;
-
-const PENDING_LOCATION_NAMES = [
-  'por averiguar',
-  'por definir',
-  'sin asignar',
-  'sin lugar',
-  'a averiguar',
-  'averiguar',
-  'pendiente',
-  'sin tienda',
-  'indefinido',
-];
-
-function isUnassignedStoreName(locName: string): boolean {
-  if (!locName) return true;
-  const clean = locName.trim().toLowerCase();
-  return PENDING_LOCATION_NAMES.includes(clean);
-}
+const MAX_OSRM_CACHE_SIZE = 50;
+const OSRM_TIMEOUT_MS = 8000;
+const GEOCODE_TIMEOUT_MS = 6000;
 
 export interface OSRMRouteData {
   coordinates: [number, number][]; // [lat, lng] pairs for Leaflet
@@ -43,12 +29,55 @@ export interface OSRMRouteData {
 
 const osrmCache = new Map<string, OSRMRouteData>();
 
+function setOsrmCache(key: string, value: OSRMRouteData): void {
+  if (osrmCache.has(key)) {
+    osrmCache.delete(key);
+  } else if (osrmCache.size >= MAX_OSRM_CACHE_SIZE) {
+    const oldestKey = osrmCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      osrmCache.delete(oldestKey);
+    }
+  }
+  osrmCache.set(key, value);
+}
+
+function createTimeoutSignal(
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  let onExternalAbort: (() => void) | null = null;
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      onExternalAbort = () => controller.abort(externalSignal.reason);
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Timeout after ${timeoutMs}ms`));
+  }, timeoutMs);
+
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (externalSignal && onExternalAbort) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  };
+
+  return { signal: controller.signal, cleanup };
+}
+
 export async function fetchOSRMRoute(
   origin: RouteOrigin,
   stops: RouteStop[],
   signal?: AbortSignal
 ): Promise<OSRMRouteData | null> {
   if (!stops || stops.length === 0) return null;
+  if (signal?.aborted) return null;
 
   const points = [
     { lat: origin.lat, lng: origin.lng },
@@ -63,18 +92,22 @@ export async function fetchOSRMRoute(
 
   const coordString = points.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
   if (osrmCache.has(coordString)) {
-    return osrmCache.get(coordString)!;
+    const cached = osrmCache.get(coordString)!;
+    osrmCache.delete(coordString);
+    osrmCache.set(coordString, cached);
+    return cached;
   }
 
+  const { signal: fetchSignal, cleanup } = createTimeoutSignal(OSRM_TIMEOUT_MS, signal);
   try {
     const url = `https://router.project-osrm.org/route/v1/driving/${coordString}?overview=full&geometries=geojson&steps=false`;
     const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
-      signal,
+      signal: fetchSignal,
     });
 
-    if (!res.ok) return null;
+    if (!res.ok || fetchSignal.aborted) return null;
     const data = await res.json();
     if (!data || data.code !== 'Ok' || !Array.isArray(data.routes) || data.routes.length === 0) {
       return null;
@@ -101,10 +134,14 @@ export async function fetchOSRMRoute(
       legs,
     };
 
-    osrmCache.set(coordString, result);
+    if (!fetchSignal.aborted) {
+      setOsrmCache(coordString, result);
+    }
     return result;
   } catch {
     return null;
+  } finally {
+    cleanup();
   }
 }
 
@@ -150,8 +187,12 @@ export function calculateEstimatedMinutes(urbanDistanceKm: number, speedKmH = AV
   return Math.max(1, minutes);
 }
 
-export async function geocodeAddress(query: string): Promise<StoredStoreCoordinate | null> {
+export async function geocodeAddress(
+  query: string,
+  signal?: AbortSignal
+): Promise<StoredStoreCoordinate | null> {
   if (!query || typeof query !== 'string') return null;
+  if (signal?.aborted) return null;
   const trimmed = query.trim();
   if (trimmed.length < 2) return null;
 
@@ -175,6 +216,8 @@ export async function geocodeAddress(query: string): Promise<StoredStoreCoordina
     : [`${trimmed}, Corrientes, Argentina`, trimmed];
 
   for (const q of candidateQueries) {
+    if (signal?.aborted) return null;
+    const { signal: fetchSignal, cleanup } = createTimeoutSignal(GEOCODE_TIMEOUT_MS, signal);
     try {
       const nominatimUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
         q
@@ -184,54 +227,73 @@ export async function geocodeAddress(query: string): Promise<StoredStoreCoordina
           Accept: 'application/json',
           'User-Agent': 'ListaDeCompraPRO-React/2.0',
         },
+        signal: fetchSignal,
       });
-      if (res.ok) {
+      if (res.ok && !fetchSignal.aborted) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0 && data[0].lat && data[0].lon) {
-          const resolved: StoredStoreCoordinate = {
-            lat: parseFloat(data[0].lat),
-            lng: parseFloat(data[0].lon),
-            displayName: data[0].display_name || trimmed,
-            address: data[0].display_name || trimmed,
-            source: 'nominatim',
-          };
-          saveStoreCoordinate(trimmed, resolved);
-          return resolved;
+          const lat = parseFloat(data[0].lat);
+          const lng = parseFloat(data[0].lon);
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            const resolved: StoredStoreCoordinate = {
+              lat,
+              lng,
+              displayName: data[0].display_name || trimmed,
+              address: data[0].display_name || trimmed,
+              source: 'nominatim',
+            };
+            saveStoreCoordinate(trimmed, resolved);
+            return resolved;
+          }
         }
       }
     } catch (e) {
       console.warn('[Geocode] Nominatim lookup error:', e);
+    } finally {
+      cleanup();
     }
   }
 
+  if (signal?.aborted) return null;
+  const { signal: photonSignal, cleanup: photonCleanup } = createTimeoutSignal(
+    GEOCODE_TIMEOUT_MS,
+    signal
+  );
   try {
     const photonQuery = hasExplicitRegion ? trimmed : `${trimmed} Corrientes`;
     const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(photonQuery)}&lat=${DEFAULT_ORIGIN.lat}&lon=${DEFAULT_ORIGIN.lng}&limit=1`;
     const res = await fetch(photonUrl, {
       headers: { Accept: 'application/json' },
+      signal: photonSignal,
     });
-    if (res.ok) {
+    if (res.ok && !photonSignal.aborted) {
       const data = await res.json();
       if (data && data.features && data.features.length > 0) {
         const feat = data.features[0];
         const coords = feat.geometry && feat.geometry.coordinates;
         if (Array.isArray(coords) && coords.length >= 2) {
-          const props = feat.properties || {};
-          const addrParts = [props.name, props.street, props.city, props.country].filter(Boolean);
-          const resolved: StoredStoreCoordinate = {
-            lat: parseFloat(coords[1]),
-            lng: parseFloat(coords[0]),
-            displayName: props.name || trimmed,
-            address: addrParts.join(', ') || trimmed,
-            source: 'photon',
-          };
-          saveStoreCoordinate(trimmed, resolved);
-          return resolved;
+          const lat = parseFloat(coords[1]);
+          const lng = parseFloat(coords[0]);
+          if (Number.isFinite(lat) && Number.isFinite(lng)) {
+            const props = feat.properties || {};
+            const addrParts = [props.name, props.street, props.city, props.country].filter(Boolean);
+            const resolved: StoredStoreCoordinate = {
+              lat,
+              lng,
+              displayName: props.name || trimmed,
+              address: addrParts.join(', ') || trimmed,
+              source: 'photon',
+            };
+            saveStoreCoordinate(trimmed, resolved);
+            return resolved;
+          }
         }
       }
     }
   } catch (e) {
     console.warn('[Geocode] Photon fallback lookup error:', e);
+  } finally {
+    photonCleanup();
   }
 
   return null;
@@ -310,7 +372,7 @@ export function calculateOptimalRoute(
 
   // Include ALL stores from items (both pending and completed items), skipping unassigned "Por averiguar"
   const validItems = (items || []).filter(
-    (it) => it && (!isUnassignedStoreName(it.location) || it.completed)
+    (it) => it && (!isPendingLocationName(it.location) || it.completed)
   );
 
   if (validItems.length === 0) {
@@ -331,7 +393,7 @@ export function calculateOptimalRoute(
 
   for (const item of validItems) {
     const rawStore = (item.location && item.location.trim()) || 'General';
-    if (isUnassignedStoreName(rawStore)) continue;
+    if (isPendingLocationName(rawStore)) continue;
     if (!groupsByStore.has(rawStore)) {
       groupsByStore.set(rawStore, []);
     }

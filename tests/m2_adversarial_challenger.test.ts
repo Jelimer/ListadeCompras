@@ -340,19 +340,22 @@ describe('Empirical Challenge: ListView Reactive Filtering & useDeferredValue Be
     const html = renderToStaticMarkup(
       React.createElement(ListView, {
         items: sampleItems,
+        layoutMode: 'list',
+        onToggleLayout: () => {},
         onAddItem: () => {},
-        onDeleteItem: () => {},
         onUpdateItem: () => {},
+        onDeleteItem: () => {},
         onToggleCompleted: () => {},
-        onResetAllCompleted: () => {},
         onResetItem: () => {},
+        onResetStoreCompleted: () => {},
+        onResetAllCompleted: () => {},
         locationOrder: ['Supermercado Vea', 'Verdulería El Bosque'],
         onSetLocationOrder: () => {},
         collapsedGroups: [],
+        onToggleGroupCollapse: () => {},
         onSetCollapsedGroups: () => {},
-        hideCompleted: false,
-        onSetHideCompleted: () => {},
-        isOnline: true,
+        onReorderLocation: () => {},
+        grandTotalPending: 0,
       })
     );
 

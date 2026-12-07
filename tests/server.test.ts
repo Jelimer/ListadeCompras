@@ -161,6 +161,54 @@ describe('Suite de Pruebas: Backend Express y API', () => {
         'Sintaxis JSON inválida en el cuerpo de la petición.'
       );
     });
+
+    it('responde 400 si imageBase64 solo contiene el prefijo data URL sin datos base64', async () => {
+      const response = await fetch(`${baseUrl}/api/parse-receipt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: 'data:image/jpeg;base64,' }),
+      });
+      assert.equal(response.status, 400);
+      const data = await response.json();
+      assert.equal(data.success, false);
+      assert.equal(
+        data.error,
+        'Falta la imagen del ticket o el formato base64 es inválido.'
+      );
+    });
+
+    it('responde 413 JSON en español ante payloads que superan 15 MB', async () => {
+      const oversizedPayload = JSON.stringify({
+        imageBase64: 'A'.repeat(16 * 1024 * 1024),
+      });
+      const response = await fetch(`${baseUrl}/api/parse-receipt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: oversizedPayload,
+      });
+      assert.equal(response.status, 413);
+      const data = await response.json();
+      assert.equal(data.success, false);
+      assert.match(data.error || '', /15 MB/);
+    });
+
+    it('responde 503 en español si GEMINI_API_KEY no está configurada', async () => {
+      const prevKey = process.env.GEMINI_API_KEY;
+      delete process.env.GEMINI_API_KEY;
+      try {
+        const response = await fetch(`${baseUrl}/api/parse-receipt`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageBase64: 'A'.repeat(64) }),
+        });
+        assert.equal(response.status, 503);
+        const data = await response.json();
+        assert.equal(data.success, false);
+        assert.match(data.error || '', /configurado/i);
+      } finally {
+        if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+      }
+    });
   });
 
   describe('Unidad: Módulo api/parse-receipt.ts', () => {
@@ -289,6 +337,24 @@ describe('Suite de Pruebas: Backend Express y API', () => {
       const response = await fetch(`${prodBaseUrl}/viajes`);
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('cache-control'), 'no-cache');
+    });
+
+    it('devuelve 404 para assets e iconos inexistentes en lugar de index.html', async () => {
+      const assetRes = await fetch(`${prodBaseUrl}/assets/no-existe.js`);
+      assert.equal(assetRes.status, 404);
+      const iconRes = await fetch(`${prodBaseUrl}/icons/no-existe.png`);
+      assert.equal(iconRes.status, 404);
+    });
+
+    it('sirve /sw.js con cabecera Cache-Control: no-cache', async () => {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const swPath = path.join(process.cwd(), 'dist', 'sw.js');
+      if (fs.existsSync(swPath)) {
+        const response = await fetch(`${prodBaseUrl}/sw.js`);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'no-cache');
+      }
     });
 
     it('sirve assets compilados con cabecera Cache-Control inmutable a largo plazo', async () => {

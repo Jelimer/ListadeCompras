@@ -60,6 +60,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // 3b. Excluir peticiones cross-origin (tiles OSM/CARTO, OSRM, Nominatim, fuentes externas)
+  if (self.location && self.location.origin && url.origin !== self.location.origin) {
+    return;
+  }
+
   // 4. Peticiones de navegación SPA (Network-First con fallback a shell en caché)
   if (request.mode === 'navigate') {
     event.respondWith(
@@ -92,9 +97,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 5. Recursos estáticos y assets (Cache-First / Stale-While-Revalidate)
+  const isImmutableAsset = url.pathname.startsWith('/assets/');
+
+  // 5. Recursos estáticos y assets (Cache-First puro para /assets/* con hash inmutable, SWR para el resto)
   event.respondWith(
     caches.match(request).then((cachedResponse) => {
+      if (cachedResponse && isImmutableAsset) {
+        return cachedResponse;
+      }
+
       const fetchPromise = fetch(request)
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
@@ -107,7 +118,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => null);
 
-      // Si existe en caché, retornamos inmediatamente (SWR actualiza en segundo plano)
+      // Si existe en caché (no inmutable, ej. /icons/*, /manifest.json), retornamos inmediatamente y revalidamos en segundo plano
       if (cachedResponse) {
         return cachedResponse;
       }

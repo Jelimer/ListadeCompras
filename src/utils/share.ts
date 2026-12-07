@@ -1,5 +1,6 @@
 import { ShoppingItem } from '../types';
 import { formatMoney, formatNumber } from './formatters';
+import { normalizeLocKey } from './locations';
 
 export function formatShoppingList(
   items: ShoppingItem[] = [],
@@ -7,23 +8,40 @@ export function formatShoppingList(
     includeCompleted?: boolean;
     includePrices?: boolean;
     title?: string;
+    storeFilter?: string;
   } = {}
 ): string {
-  const { includeCompleted = false, includePrices = true, title = 'Lista de Compras' } = options;
+  const {
+    includeCompleted = false,
+    includePrices = true,
+    title = 'Lista de Compras',
+    storeFilter = 'ALL',
+  } = options;
 
   if (!Array.isArray(items) || items.length === 0) {
     return '🛒 Tu lista de compras está vacía.';
   }
 
+  const cleanFilter = typeof storeFilter === 'string' ? storeFilter.trim() : 'ALL';
+  const hasStoreFilter = cleanFilter !== '' && cleanFilter.toUpperCase() !== 'ALL';
+  const normalizedFilterKey = hasStoreFilter ? normalizeLocKey(cleanFilter) : '';
+
   const targetItems = items.filter((it) => {
     if (!it || !it.name) return false;
     if (!includeCompleted && it.completed) return false;
+    if (hasStoreFilter && normalizeLocKey(it.location) !== normalizedFilterKey) return false;
     return true;
   });
 
   if (targetItems.length === 0) {
+    if (hasStoreFilter) {
+      return `🛒 No hay productos ${includeCompleted ? '' : 'pendientes '}para "${cleanFilter}".`;
+    }
     return '🛒 No hay productos pendientes en la lista de compras.';
   }
+
+  const effectiveTitle =
+    hasStoreFilter && options.title === undefined ? `${title} - ${cleanFilter}` : title;
 
   const grouped: Record<string, ShoppingItem[]> = {};
   targetItems.forEach((item) => {
@@ -33,7 +51,7 @@ export function formatShoppingList(
   });
 
   const lines: string[] = [];
-  lines.push(`🛒 *${title}*`);
+  lines.push(`🛒 *${effectiveTitle}*`);
   lines.push('');
 
   let grandTotalCents = 0;
@@ -102,6 +120,7 @@ export async function shareShoppingList(
     includeCompleted?: boolean;
     includePrices?: boolean;
     title?: string;
+    storeFilter?: string;
   } = {}
 ): Promise<{
   success: boolean;
@@ -109,7 +128,10 @@ export async function shareShoppingList(
   text: string;
 }> {
   const text = formatShoppingList(items, options);
-  const title = options.title || 'Lista de Compras';
+  const cleanFilter = typeof options.storeFilter === 'string' ? options.storeFilter.trim() : '';
+  const hasStoreFilter = cleanFilter !== '' && cleanFilter.toUpperCase() !== 'ALL';
+  const title =
+    options.title || (hasStoreFilter ? `Lista de Compras - ${cleanFilter}` : 'Lista de Compras');
 
   // 1. Try Native Web Share API
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {

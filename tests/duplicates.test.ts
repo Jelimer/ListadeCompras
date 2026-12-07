@@ -208,10 +208,14 @@ describe('Duplicates detection & merge utility suite', () => {
 
     const compacted = recompactSequentialSkus(items);
     assert.strictEqual(compacted.length, 99);
+    // Los items no desplazados conservan exactamente la misma referencia de objeto
+    assert.strictEqual(compacted[0], items[0]);
+    assert.strictEqual(compacted[43], items[43]);
     // El item 44 (índice 43) se mantiene en #044
     assert.strictEqual(compacted[43].seqNumber, 44);
     assert.strictEqual(compacted[43].skuCode, '#044');
-    // El item que antes era #046 (índice 44) ahora pasa a ser #045
+    // El item desplazado (#046 -> #045) sí genera un nuevo objeto actualizado
+    assert.notStrictEqual(compacted[44], items[44]);
     assert.strictEqual(compacted[44].seqNumber, 45);
     assert.strictEqual(compacted[44].skuCode, '#045');
     assert.strictEqual(compacted[44].id, 'item_46');
@@ -222,5 +226,19 @@ describe('Duplicates detection & merge utility suite', () => {
 
     // Ahora no deben existir huecos
     assert.strictEqual(hasSkuGaps(compacted), false);
+  });
+
+  it('detectDuplicateGroups agrupa correctamente múltiples grupos con normalización precomputada', () => {
+    const items: ShoppingItem[] = [
+      { id: '1', name: 'Leche Entera', category: 'Lácteos', location: 'Vea', quantity: 1, unitPrice: 1500, completed: false, timestamp: 1, updatedAt: 1 },
+      { id: '2', name: 'leche   entera', category: 'Lácteos', location: 'Coto', quantity: 2, unitPrice: 1400, completed: false, timestamp: 2, updatedAt: 2 },
+      { id: '3', name: 'Pan Lactal', category: 'Panadería', location: 'Vea', quantity: 1, unitPrice: 2200, completed: false, timestamp: 3, updatedAt: 3 },
+      { id: '4', name: 'Pan Lactal Blanco', category: 'Panadería', location: 'Dia', quantity: 1, unitPrice: 2100, completed: false, timestamp: 4, updatedAt: 4 },
+      { id: '5', name: 'Yogur Bebible', category: 'Lácteos', location: 'Coto', quantity: 1, unitPrice: 1800, completed: false, timestamp: 5, updatedAt: 5 },
+    ];
+    const groups = detectDuplicateGroups(items);
+    assert.strictEqual(groups.length, 2);
+    assert.strictEqual(groups[0].items.length, 2);
+    assert.strictEqual(groups[1].items.length, 2);
   });
 });

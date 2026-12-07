@@ -8,31 +8,48 @@ export default defineConfig({
     port: 3000,
   },
   build: {
-    rollupOptions: {
+    target: 'es2022',
+    rolldownOptions: {
       output: {
-        manualChunks(id: string) {
-          const normalizedId = id.replace(/\\/g, '/');
-          if (
-            normalizedId.includes('/node_modules/react/') ||
-            normalizedId.includes('/node_modules/react-dom/')
-          ) {
-            return 'vendor-react';
-          }
-          if (
-            normalizedId.includes('/node_modules/echarts/lib/chart/') ||
-            normalizedId.includes('/node_modules/echarts/charts')
-          ) {
-            return 'vendor-echarts-charts';
-          }
-          if (normalizedId.includes('/node_modules/echarts/')) {
-            return 'vendor-echarts';
-          }
-          if (normalizedId.includes('/node_modules/leaflet/')) {
-            return 'vendor-leaflet';
-          }
-          if (normalizedId.includes('/node_modules/lucide-react/')) {
-            return 'vendor-icons';
-          }
+        codeSplitting: {
+          includeDependenciesRecursively: true,
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'vendor-zrender',
+              test: /[\\/]node_modules[\\/]zrender[\\/]/,
+              priority: 22,
+            },
+            {
+              name: 'vendor-echarts',
+              test: /[\\/]node_modules[\\/]echarts[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-icons',
+              test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-tesseract',
+              test: /[\\/]node_modules[\\/](tesseract\.js|tesseract\.js-core)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-confetti',
+              test: /[\\/]node_modules[\\/]canvas-confetti[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'vendor-leaflet',
+              test: /[\\/]node_modules[\\/]leaflet[\\/]/,
+              priority: 20,
+            },
+          ],
         },
       },
     },

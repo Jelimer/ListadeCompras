@@ -5,6 +5,7 @@ import {
   TripsData,
   Trip,
   PurchaseReceipt,
+  PurchaseHistoryEntry,
 } from '../types';
 
 const STORAGE_KEYS = {
@@ -18,6 +19,7 @@ const STORAGE_KEYS = {
   LOCATION_ORDER: 'locationOrder',
   COLLAPSED_GROUPS: 'collapsedGroups',
   HIDE_EMPTY_STORES: 'shopping_hide_empty_stores',
+  SUPER_MODE: 'shopping_super_mode',
   RECEIPTS_HISTORY: 'shopping_receipts_history',
 };
 
@@ -53,17 +55,18 @@ function safeGet(key: string): string | null {
   return null;
 }
 
-function safeSet(key: string, value: string): void {
+function safeSet(key: string, value: string): boolean {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(key, value);
       memoryFallback.delete(key);
-      return;
+      return true;
     }
   } catch (e) {
     console.warn(`[Storage] Failed to save ${key}, using in-memory fallback:`, e);
   }
   memoryFallback.set(key, value);
+  return false;
 }
 
 export function formatSkuCode(seqNumber: number): string {
@@ -164,10 +167,14 @@ export function recompactSequentialSkus(items: ShoppingItem[]): ShoppingItem[] {
 
   return itemsWithMeta.map((entry, index) => {
     const nextSeq = index + 1;
+    const expectedSku = formatSkuCode(nextSeq);
+    if (entry.item.seqNumber === nextSeq && entry.item.skuCode === expectedSku) {
+      return entry.item;
+    }
     return {
       ...entry.item,
       seqNumber: nextSeq,
-      skuCode: formatSkuCode(nextSeq),
+      skuCode: expectedSku,
     };
   });
 }
@@ -242,7 +249,55 @@ export function sanitizeShoppingItem(raw: unknown, index = 0): ShoppingItem | nu
       : undefined;
   const receiptId =
     typeof obj.receiptId === 'string' && obj.receiptId.trim() ? obj.receiptId.trim() : undefined;
-  const purchaseHistory = Array.isArray(obj.purchaseHistory) ? obj.purchaseHistory : undefined;
+
+  let purchaseHistory: PurchaseHistoryEntry[] | undefined = undefined;
+  if (Array.isArray(obj.purchaseHistory)) {
+    const cleanHistory: PurchaseHistoryEntry[] = [];
+    for (const rawEntry of obj.purchaseHistory) {
+      if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+      const entry = rawEntry as Record<string, unknown>;
+      const date = typeof entry.date === 'string' ? entry.date.trim() : '';
+      if (!date) continue;
+
+      const rawEntryPrice =
+        typeof entry.unitPrice === 'string'
+          ? entry.unitPrice.replace(',', '.')
+          : entry.unitPrice;
+      const parsedEntryPrice = Number(rawEntryPrice);
+      if (!Number.isFinite(parsedEntryPrice) || parsedEntryPrice < 0) continue;
+
+      const rawEntryQty =
+        typeof entry.quantity === 'string'
+          ? entry.quantity.replace(',', '.')
+          : entry.quantity;
+      const parsedEntryQty = Number(rawEntryQty);
+      const entryQty =
+        Number.isFinite(parsedEntryQty) && parsedEntryQty > 0 ? parsedEntryQty : 1;
+
+      const storeName =
+        String(entry.storeName ?? entry.location ?? 'General').trim() || 'General';
+      const entryReceiptId =
+        typeof entry.receiptId === 'string' && entry.receiptId.trim()
+          ? entry.receiptId.trim()
+          : undefined;
+      const rawTicketName =
+        typeof entry.rawTicketName === 'string' && entry.rawTicketName.trim()
+          ? entry.rawTicketName.trim()
+          : undefined;
+
+      cleanHistory.push({
+        date,
+        storeName,
+        unitPrice: parsedEntryPrice,
+        quantity: entryQty,
+        ...(entryReceiptId ? { receiptId: entryReceiptId } : {}),
+        ...(rawTicketName ? { rawTicketName } : {}),
+      });
+    }
+    if (cleanHistory.length > 0) {
+      purchaseHistory = cleanHistory;
+    }
+  }
 
   let storeCoords: { lat: number; lng: number } | undefined = undefined;
   if (obj.storeCoords && typeof obj.storeCoords === 'object') {
@@ -345,6 +400,15 @@ export function saveStoredHideEmptyStores(hide: boolean): void {
   safeSet(STORAGE_KEYS.HIDE_EMPTY_STORES, String(hide));
 }
 
+export function loadStoredSuperMode(): boolean {
+  const raw = safeGet(STORAGE_KEYS.SUPER_MODE);
+  return raw === 'true';
+}
+
+export function saveStoredSuperMode(enabled: boolean): void {
+  safeSet(STORAGE_KEYS.SUPER_MODE, String(Boolean(enabled)));
+}
+
 export function loadStoredLocationOrder(): string[] {
   const raw = safeGet(STORAGE_KEYS.LOCATION_ORDER);
   if (!raw) return [];
@@ -392,6 +456,41 @@ export function normalizeStoreKey(storeName: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+const FORBIDDEN_STORE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function sanitizeStoreCoordinates(raw: unknown): Record<string, StoredStoreCoordinate> {
+  const clean: Record<string, StoredStoreCoordinate> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return clean;
+  }
+  for (const [rawKey, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (FORBIDDEN_STORE_KEYS.has(rawKey)) continue;
+    const normalizedKey = normalizeStoreKey(rawKey);
+    if (!normalizedKey || FORBIDDEN_STORE_KEYS.has(normalizedKey)) continue;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const v = value as Record<string, unknown>;
+    const lat = Number(v.lat);
+    const lng = Number(v.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+    const coord: StoredStoreCoordinate = { lat, lng };
+    if (typeof v.displayName === 'string' && v.displayName.trim()) {
+      coord.displayName = v.displayName.trim();
+    }
+    if (typeof v.address === 'string' && v.address.trim()) {
+      coord.address = v.address.trim();
+    }
+    if (typeof v.source === 'string' && v.source.trim()) {
+      coord.source = v.source.trim();
+    }
+    if (typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt)) {
+      coord.updatedAt = v.updatedAt;
+    }
+    clean[normalizedKey] = coord;
+  }
+  return clean;
+}
+
 export function loadStoredCoordinates(): Record<string, StoredStoreCoordinate> {
   const raw = safeGet(STORAGE_KEYS.STORE_COORDS);
   if (!raw) return {};
@@ -399,12 +498,24 @@ export function loadStoredCoordinates(): Record<string, StoredStoreCoordinate> {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
       if (parsed.stores && typeof parsed.stores === 'object') {
-        return parsed.stores;
+        return sanitizeStoreCoordinates(parsed.stores);
       }
-      return parsed;
+      return sanitizeStoreCoordinates(parsed);
     }
   } catch {}
   return {};
+}
+
+export function replaceStoredCoordinates(coords: Record<string, StoredStoreCoordinate>): void {
+  const clean = sanitizeStoreCoordinates(coords);
+  safeSet(
+    STORAGE_KEYS.STORE_COORDS,
+    JSON.stringify({
+      version: 1,
+      updatedAt: Date.now(),
+      stores: clean,
+    })
+  );
 }
 
 export function saveStoreCoordinate(storeName: string, coord: StoredStoreCoordinate): void {
@@ -548,6 +659,36 @@ export function loadStoredReceipts(): PurchaseReceipt[] {
   }
 }
 
+export function pruneReceiptThumbnails(
+  receipts: PurchaseReceipt[],
+  maxWithPreview = 20
+): PurchaseReceipt[] {
+  if (!Array.isArray(receipts)) return [];
+  const limit = Math.max(0, Math.floor(Number(maxWithPreview) || 0));
+  let kept = 0;
+
+  return receipts.map((receipt) => {
+    if (!receipt || typeof receipt !== 'object') return receipt;
+    if (!receipt.imagePreview) return receipt;
+    if (kept < limit) {
+      kept++;
+      return receipt;
+    }
+    const { imagePreview: _removed, ...rest } = receipt;
+    return rest;
+  });
+}
+
 export function saveStoredReceipts(receipts: PurchaseReceipt[]): void {
-  safeSet(STORAGE_KEYS.RECEIPTS_HISTORY, JSON.stringify(receipts));
+  const pruned = pruneReceiptThumbnails(receipts, 20);
+  const serialized = JSON.stringify(pruned);
+  const persisted = safeSet(STORAGE_KEYS.RECEIPTS_HISTORY, serialized);
+
+  if (!persisted && typeof window !== 'undefined' && pruned.some((r) => Boolean(r?.imagePreview))) {
+    const withoutPreviews = pruneReceiptThumbnails(pruned, 0);
+    const retryPersisted = safeSet(STORAGE_KEYS.RECEIPTS_HISTORY, JSON.stringify(withoutPreviews));
+    if (!retryPersisted) {
+      memoryFallback.set(STORAGE_KEYS.RECEIPTS_HISTORY, serialized);
+    }
+  }
 }

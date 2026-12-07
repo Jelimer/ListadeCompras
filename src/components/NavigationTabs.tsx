@@ -14,7 +14,7 @@ interface NavigationTabsProps {
 
 const VIEWS_ORDER: ViewType[] = ['list', 'stats', 'map', 'manage'];
 
-export const NavigationTabs: React.FC<NavigationTabsProps> = ({
+export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(({
   currentView,
   onSelectView,
   totalItemsCount = 0,
@@ -214,4 +214,6 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = ({
       </nav>
     </>
   );
-};
+});
+
+NavigationTabs.displayName = 'NavigationTabs';

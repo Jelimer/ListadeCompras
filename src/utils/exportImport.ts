@@ -1,9 +1,24 @@
-import { ShoppingItem } from '../types';
-import { ensureSequentialSkus, formatSkuCode } from './storage';
+import {
+  ShoppingItem,
+  JsonBackupExtras,
+  PurchaseReceipt,
+  StoredStoreCoordinate,
+} from '../types';
+import {
+  ensureSequentialSkus,
+  formatSkuCode,
+  sanitizeShoppingItem,
+  sanitizeStoreCoordinates,
+} from './storage';
+import { parseLocaleNumber } from './formatters';
 
-export function exportJSON(items: ShoppingItem[] = [], budget: number = 0): string {
+export function exportJSON(
+  items: ShoppingItem[] = [],
+  budget: number = 0,
+  extras?: JsonBackupExtras
+): string {
   const normalized = ensureSequentialSkus(items || []);
-  const payload = {
+  const payload: Record<string, unknown> = {
     version: '1.0',
     exportedAt: new Date().toISOString(),
     budget: Number(budget) || 0,
@@ -18,8 +33,30 @@ export function exportJSON(items: ShoppingItem[] = [], budget: number = 0): stri
       location: String(it.location || 'General'),
       completed: Boolean(it.completed),
       timestamp: Number(it.timestamp || Date.now()),
+      ...(it.updatedAt ? { updatedAt: Number(it.updatedAt) } : {}),
+      ...(it.lastPurchasedDate ? { lastPurchasedDate: it.lastPurchasedDate } : {}),
+      ...(it.receiptId ? { receiptId: it.receiptId } : {}),
+      ...(Array.isArray(it.purchaseHistory) && it.purchaseHistory.length > 0
+        ? { purchaseHistory: it.purchaseHistory }
+        : {}),
+      ...(it.storeCoords &&
+      Number.isFinite(it.storeCoords.lat) &&
+      Number.isFinite(it.storeCoords.lng)
+        ? { storeCoords: it.storeCoords }
+        : {}),
     })),
   };
+
+  if (extras?.receipts !== undefined) {
+    payload.receipts = extras.receipts;
+  }
+  if (extras?.storeCoordinates !== undefined) {
+    payload.storeCoordinates = sanitizeStoreCoordinates(extras.storeCoordinates);
+  }
+  if (extras?.locationOrder !== undefined) {
+    payload.locationOrder = extras.locationOrder;
+  }
+
   return JSON.stringify(payload, null, 2);
 }
 
@@ -57,15 +94,113 @@ export function exportCSV(items: ShoppingItem[] = []): string {
   return BOM + rows.join('\r\n');
 }
 
+function sanitizeImportedReceipts(rawReceipts: unknown): PurchaseReceipt[] | undefined {
+  if (!Array.isArray(rawReceipts)) return undefined;
+  const clean: PurchaseReceipt[] = [];
+
+  for (const raw of rawReceipts) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const r = raw as Record<string, unknown>;
+    const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : '';
+    if (!id || !Array.isArray(r.items)) continue;
+
+    const cleanItems: PurchaseReceipt['items'] = [];
+    for (const rawItem of r.items) {
+      if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+      const it = rawItem as Record<string, unknown>;
+      const name = typeof it.name === 'string' ? it.name.trim() : '';
+      if (!name) continue;
+      const qtyNum = Number(it.quantity);
+      const quantity = Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1;
+      const priceNum = Number(it.unitPrice);
+      const unitPrice = Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : 0;
+      const lineTotalNum = Number(it.lineTotal);
+      const lineTotal =
+        Number.isFinite(lineTotalNum) && lineTotalNum >= 0
+          ? lineTotalNum
+          : Math.round(quantity * unitPrice * 100) / 100;
+      const category =
+        typeof it.category === 'string' && it.category.trim() ? it.category.trim() : 'General';
+
+      cleanItems.push({
+        name,
+        quantity,
+        unitPrice,
+        lineTotal,
+        category,
+        ...(typeof it.rawTicketName === 'string' && it.rawTicketName.trim()
+          ? { rawTicketName: it.rawTicketName.trim() }
+          : {}),
+        ...(typeof it.skuCode === 'string' && it.skuCode.trim()
+          ? { skuCode: it.skuCode.trim() }
+          : {}),
+        ...(typeof it.matchedItemId === 'string' && it.matchedItemId.trim()
+          ? { matchedItemId: it.matchedItemId.trim() }
+          : {}),
+      });
+    }
+
+    const storeName =
+      typeof r.storeName === 'string' && r.storeName.trim()
+        ? r.storeName.trim()
+        : 'Comercio en Ticket';
+    const date = typeof r.date === 'string' && r.date.trim() ? r.date.trim() : '';
+    const totalNum = Number(r.total);
+    const total =
+      Number.isFinite(totalNum) && totalNum >= 0
+        ? totalNum
+        : Math.round(cleanItems.reduce((acc, item) => acc + item.lineTotal, 0) * 100) / 100;
+    const createdAtNum = Number(r.createdAt);
+    const createdAt = Number.isFinite(createdAtNum) && createdAtNum > 0 ? createdAtNum : Date.now();
+
+    clean.push({
+      id,
+      storeName,
+      ...(typeof r.storeAddress === 'string' && r.storeAddress.trim()
+        ? { storeAddress: r.storeAddress.trim() }
+        : {}),
+      date,
+      ...(typeof r.receiptNumber === 'string' && r.receiptNumber.trim()
+        ? { receiptNumber: r.receiptNumber.trim() }
+        : {}),
+      items: cleanItems,
+      total,
+      ...(typeof r.imagePreview === 'string' && r.imagePreview.startsWith('data:image/')
+        ? { imagePreview: r.imagePreview }
+        : {}),
+      createdAt,
+    });
+  }
+
+  return clean;
+}
+
+function sanitizeImportedLocationOrder(rawOrder: unknown): string[] | undefined {
+  if (!Array.isArray(rawOrder)) return undefined;
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const entry of rawOrder) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    clean.push(trimmed);
+  }
+  return clean;
+}
+
 export function importJSON(jsonString: string): {
   success: boolean;
   budget: number;
   items: ShoppingItem[];
   error?: string;
+  receipts?: PurchaseReceipt[];
+  storeCoordinates?: Record<string, StoredStoreCoordinate>;
+  locationOrder?: string[];
 } {
   try {
     const data = JSON.parse(jsonString);
-    if (!data || typeof data !== 'object') {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new Error('Estructura JSON raíz inválida.');
     }
     if (data.version && data.version !== '1.0') {
@@ -76,33 +211,54 @@ export function importJSON(jsonString: string): {
     }
 
     const validItems: ShoppingItem[] = [];
-    for (const raw of data.items) {
-      if (!raw || typeof raw !== 'object') continue;
-      const name = String(raw.name || '').trim();
-      if (!name) continue;
+    data.items.forEach((raw: unknown, idx: number) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+      const rawObj = raw as Record<string, unknown>;
+      const prepared = {
+        ...rawObj,
+        ...(typeof rawObj.quantity === 'string'
+          ? { quantity: parseLocaleNumber(rawObj.quantity) }
+          : {}),
+        ...(typeof rawObj.unitPrice === 'string'
+          ? { unitPrice: parseLocaleNumber(rawObj.unitPrice) }
+          : {}),
+      };
+      const sanitized = sanitizeShoppingItem(prepared, idx);
+      if (!sanitized) return;
+      sanitized.unitPrice = Math.round(sanitized.unitPrice * 100) / 100;
+      validItems.push(sanitized);
+    });
 
-      const qty = parseFloat(raw.quantity);
-      const price = parseFloat(raw.unitPrice);
+    const receipts =
+      Object.prototype.hasOwnProperty.call(data, 'receipts') && data.receipts !== undefined
+        ? sanitizeImportedReceipts(data.receipts)
+        : undefined;
 
-      validItems.push({
-        id: String(raw.id || `item_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`),
-        seqNumber: typeof raw.seqNumber === 'number' ? raw.seqNumber : undefined,
-        skuCode: typeof raw.skuCode === 'string' ? raw.skuCode : undefined,
-        name,
-        quantity: !isNaN(qty) && qty > 0 ? qty : 1,
-        unitPrice: !isNaN(price) && price >= 0 ? Math.round(price * 100) / 100 : 0,
-        category: String(raw.category || 'General').trim() || 'General',
-        location: String(raw.location || 'General').trim() || 'General',
-        completed: Boolean(raw.completed),
-        timestamp: Number(raw.timestamp) || Date.now(),
-        updatedAt: Number(raw.updatedAt) || Date.now(),
-      });
-    }
+    const storeCoordinates =
+      Object.prototype.hasOwnProperty.call(data, 'storeCoordinates') &&
+      data.storeCoordinates !== undefined &&
+      data.storeCoordinates &&
+      typeof data.storeCoordinates === 'object' &&
+      !Array.isArray(data.storeCoordinates)
+        ? sanitizeStoreCoordinates(data.storeCoordinates)
+        : undefined;
+
+    const locationOrder =
+      Object.prototype.hasOwnProperty.call(data, 'locationOrder') &&
+      data.locationOrder !== undefined
+        ? sanitizeImportedLocationOrder(data.locationOrder)
+        : undefined;
+
+    const rawBudget = Number(data.budget);
+    const budget = Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : 0;
 
     return {
       success: true,
-      budget: Math.max(0, Number(data.budget) || 0),
+      budget,
       items: ensureSequentialSkus(validItems),
+      ...(receipts !== undefined ? { receipts } : {}),
+      ...(storeCoordinates !== undefined ? { storeCoordinates } : {}),
+      ...(locationOrder !== undefined ? { locationOrder } : {}),
     };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
@@ -201,9 +357,9 @@ export function importCSV(csvString: string): {
       if (!rawName || !rawName.trim()) continue;
 
       const rawQty = row[idxMap.quantity];
-      const parsedQty = parseFloat(rawQty);
+      const parsedQty = parseLocaleNumber(rawQty);
       const rawPrice = row[idxMap.unitprice];
-      const parsedPrice = parseFloat(rawPrice);
+      const parsedPrice = parseLocaleNumber(rawPrice);
       const rawCompleted = (row[idxMap.completed] || '').toLowerCase();
       const completed = rawCompleted === 'true' || rawCompleted === '1' || rawCompleted === 'yes';
 

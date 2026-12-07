@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import { UndoAction } from '../types';
 
@@ -9,64 +9,45 @@ interface UndoToastProps {
 }
 
 export const UndoToast: React.FC<UndoToastProps> = ({ lastAction, onUndo, onDismiss }) => {
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
   useEffect(() => {
     if (!lastAction) return;
     const timer = setTimeout(() => {
-      onDismiss();
+      onDismissRef.current();
     }, 6000);
     return () => clearTimeout(timer);
-  }, [lastAction, onDismiss]);
+  }, [lastAction]);
 
   if (!lastAction) return null;
 
   return (
     <div
+      key={`${lastAction.timestamp}-${lastAction.description}`}
+      className="undo-toast-executive"
       role="status"
       aria-live="polite"
-      style={{
-        position: 'fixed',
-        bottom: '80px',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        backgroundColor: 'var(--card-bg)',
-        color: 'var(--text-main)',
-        border: '1px solid var(--border)',
-        boxShadow: 'var(--shadow-lg)',
-        padding: '10px 16px',
-        borderRadius: 'var(--radius-md)',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '12px',
-        zIndex: 9999,
-        maxWidth: '90vw',
-      }}
     >
-      <span style={{ fontSize: '13px', fontWeight: 500 }}>{lastAction.description}</span>
+      <span className="undo-toast-message">{lastAction.description}</span>
       <button
         type="button"
-        className="btn btn-sm btn-primary"
-        style={{ padding: '4px 10px', fontSize: '12px' }}
+        className="btn btn-sm btn-primary undo-toast-btn"
         onClick={onUndo}
       >
-        <RotateCcw size={14} style={{ marginRight: '4px' }} />
+        <RotateCcw size={14} aria-hidden="true" style={{ marginRight: '4px' }} />
         <span>Deshacer</span>
       </button>
       <button
         type="button"
-        style={{
-          background: 'none',
-          border: 'none',
-          color: 'var(--text-muted)',
-          cursor: 'pointer',
-          padding: '2px',
-          display: 'flex',
-          alignItems: 'center',
-        }}
+        className="undo-toast-close"
         onClick={onDismiss}
         aria-label="Cerrar notificación"
+        title="Cerrar notificación"
       >
-        <X size={16} />
+        <X size={16} aria-hidden="true" />
       </button>
+      <div className="undo-toast-progress-bar" aria-hidden="true" />
     </div>
   );
 };

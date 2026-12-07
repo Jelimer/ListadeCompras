@@ -234,7 +234,8 @@ describe('Adversarial Challenge M2: Empaquetado Vite, Chunks y Resolución Diná
       category: i % 2 === 0 ? 'Almacén' : 'Verdulería',
       location: i % 3 === 0 ? 'Supermercado Central' : 'Mercado Norte',
       completed: i % 2 === 0,
-      createdAt: new Date().toISOString(),
+      timestamp: Date.now(),
+      updatedAt: Date.now(),
     }));
 
     const startTime = performance.now();
@@ -246,5 +247,227 @@ describe('Adversarial Challenge M2: Empaquetado Vite, Chunks y Resolución Diná
     assert.ok(analytics.categoryBreakdown.length > 0);
     assert.ok(analytics.topProducts.length > 0);
     assert.equal(analytics.totalProducts, 10000);
+  });
+
+  test('Desafío 7: Grafo ESM estático acíclico en dist/assets/ y aislamiento de vendor-react', () => {
+    const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js')).sort();
+    assert.ok(jsFiles.length > 0, 'Debe haber archivos .js en dist/assets');
+
+    // Extrae solo sentencias estáticas top-level import/re-export ignorando comentarios y strings
+    const extractStaticImports = (code: string): string[] => {
+      const stripped = code
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:\\])\/\/[^\n\r]*/g, '$1');
+      const deps = new Set<string>();
+      const importRe = /(?:^|[;\n\r])\s*import\s*(?:[^;()]*?\bfrom\s*)?["'](\.\/[^"']+)["']/g;
+      const reexportRe = /(?:^|[;\n\r])\s*export\s*(?:\*|\{[^}]*\})\s*from\s*["'](\.\/[^"']+)["']/g;
+      let m: RegExpExecArray | null;
+      while ((m = importRe.exec(stripped)) !== null) deps.add(m[1].slice(2));
+      while ((m = reexportRe.exec(stripped)) !== null) deps.add(m[1].slice(2));
+      return [...deps];
+    };
+
+    const graph: Record<string, string[]> = {};
+    for (const f of jsFiles) {
+      const code = fs.readFileSync(path.join(assetsDir, f), 'utf8');
+      graph[f] = extractStaticImports(code);
+    }
+
+    // 1. Aislamiento vendor-react -> NO vendor-icons
+    const reactChunk = jsFiles.find((f) => f.startsWith('vendor-react-'));
+    assert.ok(reactChunk, 'Debe existir vendor-react-*.js');
+    assert.equal(
+      graph[reactChunk].some((dep) => dep.startsWith('vendor-icons-')),
+      false,
+      `vendor-react (${reactChunk}) NO debe importar vendor-icons: ${JSON.stringify(graph[reactChunk])}`
+    );
+
+    // 2. Aislamiento vendor-zrender / vendor-echarts -> NO StatsView
+    const statsChunk = jsFiles.find((f) => f.startsWith('StatsView-'));
+    const zrenderChunk = jsFiles.find((f) => f.startsWith('vendor-zrender-'));
+    const echartsChunk = jsFiles.find((f) => f.startsWith('vendor-echarts-') && !f.startsWith('vendor-echarts-components-'));
+    assert.ok(statsChunk && zrenderChunk && echartsChunk, 'Deben existir StatsView, vendor-zrender y vendor-echarts');
+    assert.equal(graph[zrenderChunk].includes(statsChunk), false, 'vendor-zrender no debe importar StatsView');
+    assert.equal(graph[echartsChunk].includes(statsChunk), false, 'vendor-echarts no debe importar StatsView');
+
+    // 3. Tarjan SCC: cero componentes fuertemente conexas > 1 y cero auto-bucles
+    let index = 0;
+    const indices: Record<string, number> = {};
+    const lowlink: Record<string, number> = {};
+    const onStack: Record<string, boolean> = {};
+    const stack: string[] = [];
+    const cycles: string[][] = [];
+
+    const strongconnect = (v: string) => {
+      indices[v] = lowlink[v] = index++;
+      stack.push(v);
+      onStack[v] = true;
+      for (const w of graph[v] || []) {
+        if (indices[w] === undefined) {
+          strongconnect(w);
+          lowlink[v] = Math.min(lowlink[v], lowlink[w]);
+        } else if (onStack[w]) {
+          lowlink[v] = Math.min(lowlink[v], indices[w]);
+        }
+      }
+      if (lowlink[v] === indices[v]) {
+        const scc: string[] = [];
+        while (true) {
+          const w = stack.pop()!;
+          onStack[w] = false;
+          scc.push(w);
+          if (w === v) break;
+        }
+        if (scc.length > 1 || (graph[v] || []).includes(v)) {
+          cycles.push(scc);
+        }
+      }
+    };
+
+    for (const f of jsFiles) {
+      if (indices[f] === undefined) strongconnect(f);
+    }
+
+    assert.deepEqual(
+      cycles,
+      [],
+      `Se detectaron ciclos estáticos ESM en dist/assets/: ${JSON.stringify(cycles)}`
+    );
+  });
+
+  test('Desafío 8: Carga ESM dinámica real de StatsView y chunks lazy sin errores de inicialización', async () => {
+    const { pathToFileURL } = await import('node:url');
+    const jsFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith('.js'));
+
+    const globalKeys = [
+      'window', 'document', 'self', 'navigator', 'HTMLElement', 'Element', 'Node',
+      'HTMLIFrameElement', 'HTMLLabelElement', 'HTMLInputElement', 'HTMLSelectElement',
+      'Image', 'MutationObserver',
+    ] as const;
+    const savedDescriptors = new Map<string, PropertyDescriptor | undefined>();
+    for (const k of globalKeys) {
+      savedDescriptors.set(k, Object.getOwnPropertyDescriptor(globalThis, k));
+    }
+
+    const noop = () => {};
+    let docStub: Record<string, unknown>;
+    let winStub: Record<string, unknown>;
+    const makeEl = (tag = 'div') => ({
+      tagName: tag.toUpperCase(),
+      nodeName: tag.toUpperCase(),
+      nodeType: 1,
+      get ownerDocument() { return docStub; },
+      style: {},
+      relList: { supports: () => false },
+      classList: { add: noop, remove: noop, contains: () => false, toggle: noop },
+      setAttribute: noop,
+      removeAttribute: noop,
+      getAttribute: () => null,
+      appendChild: (c: unknown) => c,
+      removeChild: (c: unknown) => c,
+      insertBefore: (c: unknown) => c,
+      addEventListener: noop,
+      removeEventListener: noop,
+      getContext: () => null,
+      focus: noop,
+      children: [],
+      childNodes: [],
+      innerHTML: '',
+      textContent: '',
+    });
+    const rootEl = makeEl('div');
+    docStub = {
+      nodeType: 9,
+      get defaultView() { return winStub; },
+      documentElement: makeEl('html'),
+      head: makeEl('head'),
+      body: makeEl('body'),
+      activeElement: null,
+      createElement: makeEl,
+      createElementNS: (_ns: string, tag: string) => makeEl(tag),
+      createTextNode: (t: string) => ({ nodeType: 3, textContent: t, get ownerDocument() { return docStub; } }),
+      createComment: (t: string) => ({ nodeType: 8, textContent: t, get ownerDocument() { return docStub; } }),
+      getElementById: (id: string) => (id === 'root' ? rootEl : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      removeEventListener: noop,
+    };
+    const DummyCtor = function () {};
+    winStub = {
+      document: docStub,
+      location: { protocol: 'https:', hostname: 'localhost', href: 'https://localhost/', origin: 'https://localhost' },
+      matchMedia: () => ({ matches: false, addEventListener: noop, removeEventListener: noop }),
+      addEventListener: noop,
+      removeEventListener: noop,
+      localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+      navigator: { userAgent: 'Mozilla/5.0', platform: 'Win32', maxTouchPoints: 0, vendor: '' },
+      devicePixelRatio: 1,
+      requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
+      cancelAnimationFrame: clearTimeout,
+      HTMLIFrameElement: DummyCtor,
+      HTMLElement: DummyCtor,
+      Element: DummyCtor,
+      Node: DummyCtor,
+      HTMLLabelElement: DummyCtor,
+      HTMLInputElement: DummyCtor,
+      HTMLSelectElement: DummyCtor,
+      Image: DummyCtor,
+      MutationObserver: class { observe() {} disconnect() {} },
+    };
+
+    try {
+      for (const [k, v] of Object.entries({
+        window: winStub,
+        document: docStub,
+        self: winStub,
+        navigator: winStub.navigator,
+        HTMLElement: DummyCtor,
+        Element: DummyCtor,
+        Node: DummyCtor,
+        HTMLIFrameElement: DummyCtor,
+        HTMLLabelElement: DummyCtor,
+        HTMLInputElement: DummyCtor,
+        HTMLSelectElement: DummyCtor,
+        Image: DummyCtor,
+        MutationObserver: winStub.MutationObserver,
+      })) {
+        Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+      }
+
+      const criticalChunks = [
+        { prefix: 'StatsView-', exportName: 'StatsView' },
+        { prefix: 'ManageView-', exportName: 'ManageView' },
+        { prefix: 'MapView-', exportName: 'MapView' },
+        { prefix: 'ModalEditStoreLocation-', exportName: 'ModalEditStoreLocation' },
+        { prefix: 'ReceiptScannerModal-', exportName: 'ReceiptScannerModal' },
+        { prefix: 'ExportModal-', exportName: 'ExportModal' },
+        { prefix: 'ShareModal-', exportName: 'ShareModal' },
+        { prefix: 'exportImport-', exportName: 'exportCSV' },
+        { prefix: 'vendor-tesseract-', exportName: null },
+        { prefix: 'vendor-confetti-', exportName: null },
+      ];
+
+      for (const target of criticalChunks) {
+        const chunk = jsFiles.find((f) => f.startsWith(target.prefix));
+        assert.ok(chunk, `Falta chunk ${target.prefix}*.js en dist/assets/`);
+        const mod = await import(`${pathToFileURL(path.join(assetsDir, chunk)).href}?t=${Date.now()}`);
+        if (target.exportName) {
+          assert.ok(
+            mod[target.exportName] !== undefined,
+            `El chunk ${chunk} cargó pero no exporta '${target.exportName}'`
+          );
+        }
+      }
+
+      // Permitir que el tick de montaje diferido de ReactDOM complete sin errores asíncronos
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      for (const k of globalKeys) {
+        const desc = savedDescriptors.get(k);
+        if (desc) Object.defineProperty(globalThis, k, desc);
+        else delete (globalThis as Record<string, unknown>)[k];
+      }
+    }
   });
 });

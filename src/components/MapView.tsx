@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import '../styles/MapView.css';
 import {
   MapPin,
   Check,
@@ -48,6 +49,7 @@ interface MapViewProps {
   tripsData: TripsData;
   onTripsDataChange: (trips: TripsData) => void;
   theme: 'light' | 'dark';
+  coordsRevision?: number;
   onEditStoreLocation: (storeName: string) => void;
   pickerStore: string | null;
   onCancelPicker: () => void;
@@ -55,13 +57,14 @@ interface MapViewProps {
   onToggleCompleted?: (id: string) => void;
 }
 
-export const MapView: React.FC<MapViewProps> = ({
+export const MapView: React.FC<MapViewProps> = React.memo(({
   items,
   origin,
   onOriginChange,
   tripsData,
   onTripsDataChange,
   theme,
+  coordsRevision = 0,
   onEditStoreLocation,
   pickerStore,
   onCancelPicker,
@@ -70,7 +73,6 @@ export const MapView: React.FC<MapViewProps> = ({
 }) => {
   const [manualOriginText, setManualOriginText] = useState(origin.address || '');
   const [originStatusMsg, setOriginStatusMsg] = useState<string | null>(null);
-  const [customStopOrder, setCustomStopOrder] = useState<string[] | null>(null);
 
   // Sync manualOriginText when origin prop updates
   useEffect(() => {
@@ -106,18 +108,36 @@ export const MapView: React.FC<MapViewProps> = ({
     );
   }, [tripsData]);
 
-  // Keep manual order in sync with active trip
-  useEffect(() => {
-    setCustomStopOrder(activeTrip.customOrder || null);
-  }, [activeTrip]);
+  // Derive manual order directly from active trip (avoids redundant state + double-render)
+  const customStopOrder = activeTrip.customOrder || null;
 
   // Calculate Route (TSP or Custom Order) — includes both pending and 0-pending stores
   const routeResult = useMemo(() => {
+    void coordsRevision;
     return calculateOptimalRoute(items, origin, {
       includedStores: activeTrip.includedStores,
       customStopOrder,
     });
-  }, [items, origin, activeTrip.includedStores, customStopOrder]);
+  }, [items, origin, activeTrip.includedStores, customStopOrder, coordsRevision]);
+
+  const orderedIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    routeResult.orderedStops.forEach((s, idx) => map.set(s.storeName, idx));
+    return map;
+  }, [routeResult.orderedStops]);
+
+  const orderedStopsKey = useMemo(
+    () => routeResult.orderedStops.map((s) => `${s.storeName}:${s.lat},${s.lng}`).join('|'),
+    [routeResult.orderedStops]
+  );
+
+  const fallbackCoords = useMemo<[number, number][]>(() => {
+    const coords: [number, number][] = [[origin.lat, origin.lng]];
+    for (const s of routeResult.orderedStops) {
+      coords.push([s.lat, s.lng]);
+    }
+    return coords;
+  }, [origin.lat, origin.lng, routeResult.orderedStops]);
 
   // Ordered display list for the sidebar: active orderedStops first (in exact route sequence), then excluded stops
   const displayedStops = useMemo(() => {
@@ -153,11 +173,7 @@ export const MapView: React.FC<MapViewProps> = ({
     return () => {
       controller.abort();
     };
-  }, [
-    origin.lat,
-    origin.lng,
-    routeResult.orderedStops.map((s) => `${s.storeName}:${s.lat},${s.lng}`).join('|'),
-  ]);
+  }, [origin.lat, origin.lng, orderedStopsKey]);
 
   // Leaflet map instance refs
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -172,11 +188,16 @@ export const MapView: React.FC<MapViewProps> = ({
     const container = mapContainerRef.current;
     if (!container) return;
 
+    let disposed = false;
+
     if (!mapRef.current) {
       const map = L.map(container, {
         center: [origin.lat, origin.lng],
         zoom: 14,
         zoomControl: false,
+        zoomAnimation: false,
+        fadeAnimation: false,
+        markerZoomAnimation: false,
       });
 
       mapRef.current = map;
@@ -184,19 +205,26 @@ export const MapView: React.FC<MapViewProps> = ({
     }
 
     const invalidateMapSize = () => {
-      if (mapRef.current) {
-        mapRef.current.invalidateSize({ animate: false });
-      }
+      if (disposed || !mapRef.current) return;
+      const el = mapRef.current.getContainer();
+      if (!el || !el.isConnected || el.clientWidth <= 0 || el.clientHeight <= 0) return;
+      mapRef.current.invalidateSize({ animate: false });
     };
 
-    requestAnimationFrame(invalidateMapSize);
+    const rafId = requestAnimationFrame(invalidateMapSize);
     const t1 = setTimeout(invalidateMapSize, 60);
     const t2 = setTimeout(invalidateMapSize, 250);
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => {
-        invalidateMapSize();
+      resizeObserver = new ResizeObserver((entries) => {
+        if (disposed) return;
+        const hasVisibleSize = entries.some(
+          (entry) => entry.contentRect.width > 0 && entry.contentRect.height > 0
+        );
+        if (hasVisibleSize && container.clientWidth > 0 && container.clientHeight > 0) {
+          invalidateMapSize();
+        }
       });
       resizeObserver.observe(container);
     }
@@ -204,6 +232,8 @@ export const MapView: React.FC<MapViewProps> = ({
     window.addEventListener('resize', invalidateMapSize);
 
     return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
       clearTimeout(t1);
       clearTimeout(t2);
       window.removeEventListener('resize', invalidateMapSize);
@@ -211,9 +241,16 @@ export const MapView: React.FC<MapViewProps> = ({
         resizeObserver.disconnect();
       }
       if (mapRef.current) {
+        try {
+          mapRef.current.stop();
+        } catch {}
         mapRef.current.remove();
         mapRef.current = null;
       }
+      markersLayerRef.current = null;
+      routeCasingLayerRef.current = null;
+      routeLayerRef.current = null;
+      tileLayerRef.current = null;
     };
   }, []);
 
@@ -228,35 +265,59 @@ export const MapView: React.FC<MapViewProps> = ({
     });
   }, [pickerStore, onCoordPicked]);
 
-  // Official OpenStreetMap Tile Layer (100% Free, No API Key Required)
+  // Capa de mosaicos adaptativa al tema (Claro: OpenStreetMap | Oscuro: CARTO Dark Matter con fallback OSM)
   useEffect(() => {
-    if (!mapRef.current) return;
+    const map = mapRef.current;
+    if (!map) return;
 
     if (tileLayerRef.current) {
       tileLayerRef.current.remove();
+      tileLayerRef.current = null;
     }
 
-    tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      maxZoom: 19,
-    }).addTo(mapRef.current);
-  }, []);
+    const container = mapContainerRef.current;
+    container?.classList.remove('map-osm-dark-fallback');
 
-  // Update Markers, Permanent Store Labels (with lighter style for 0-pending stores) & Street Route Polyline
+    if (theme === 'dark') {
+      let darkErrorCount = 0;
+      const darkLayer = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+        {
+          attribution:
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> colaboradores &copy; <a href="https://carto.com/attributions">CARTO</a>',
+          subdomains: 'abcd',
+          maxZoom: 19,
+        }
+      );
+
+      darkLayer.on('tileerror', () => {
+        darkErrorCount++;
+        if (darkErrorCount >= 4 && mapRef.current && tileLayerRef.current === darkLayer) {
+          darkLayer.remove();
+          container?.classList.add('map-osm-dark-fallback');
+          tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution:
+              '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> colaboradores',
+            maxZoom: 19,
+          }).addTo(mapRef.current);
+        }
+      });
+
+      tileLayerRef.current = darkLayer.addTo(map);
+    } else {
+      tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> colaboradores',
+        maxZoom: 19,
+      }).addTo(map);
+    }
+  }, [theme]);
+
+  // Efecto 1: Marcadores de origen y paradas (independiente del fetch OSRM)
   useEffect(() => {
     if (!mapRef.current || !markersLayerRef.current) return;
 
     markersLayerRef.current.clearLayers();
-
-    if (routeCasingLayerRef.current) {
-      routeCasingLayerRef.current.remove();
-      routeCasingLayerRef.current = null;
-    }
-    if (routeLayerRef.current) {
-      routeLayerRef.current.remove();
-      routeLayerRef.current = null;
-    }
 
     const bounds = L.latLngBounds([L.latLng(origin.lat, origin.lng)]);
 
@@ -285,21 +346,13 @@ export const MapView: React.FC<MapViewProps> = ({
     markersLayerRef.current.addLayer(originMarker);
 
     // 2. Stops Markers (Both active orderedStops and excluded/0-pending stores)
-    const fallbackCoords: [number, number][] = [[origin.lat, origin.lng]];
-
     displayedStops.forEach((stop) => {
-      const orderedIndex = routeResult.orderedStops.findIndex(
-        (s) => s.storeName === stop.storeName
-      );
+      const orderedIndex = orderedIndexMap.get(stop.storeName) ?? -1;
       const isIncluded = orderedIndex !== -1;
       const isZeroPending = stop.pendingItems.length === 0;
 
       const stopLatLng = L.latLng(stop.lat, stop.lng);
       bounds.extend(stopLatLng);
-
-      if (isIncluded) {
-        fallbackCoords.push([stop.lat, stop.lng]);
-      }
 
       const pinClass = isZeroPending || !isIncluded ? 'map-pin-zero-pending' : 'map-pin-stop';
       const badgeLabel = isIncluded ? String(orderedIndex + 1) : '✓';
@@ -369,18 +422,37 @@ export const MapView: React.FC<MapViewProps> = ({
       markersLayerRef.current?.addLayer(marker);
     });
 
-    // 3. Draw Street Route Polyline (OSRM real streets if available, else direct fallback)
+    const mapContainer = mapRef.current.getContainer();
+    if (!mapContainer || !mapContainer.isConnected) return;
+
+    mapRef.current.invalidateSize({ animate: false });
+
+    if (displayedStops.length > 0) {
+      mapRef.current.fitBounds(bounds, { padding: [54, 54], maxZoom: 16, animate: false });
+    } else {
+      mapRef.current.setView([origin.lat, origin.lng], 14, { animate: false });
+    }
+  }, [displayedStops, orderedIndexMap, origin]);
+
+  // Efecto 2: Polilínea de ruta OSRM o fallback urbano (no destruye marcadores)
+  useEffect(() => {
+    if (!mapRef.current) return;
+
+    if (routeCasingLayerRef.current) {
+      routeCasingLayerRef.current.remove();
+      routeCasingLayerRef.current = null;
+    }
+    if (routeLayerRef.current) {
+      routeLayerRef.current.remove();
+      routeLayerRef.current = null;
+    }
+
     const activePolylineCoords =
       osrmRoute && osrmRoute.coordinates.length > 1 ? osrmRoute.coordinates : fallbackCoords;
 
     if (activePolylineCoords.length > 1) {
       const isRealStreets = Boolean(osrmRoute && osrmRoute.coordinates.length > 1);
 
-      activePolylineCoords.forEach(([lat, lng]) => {
-        bounds.extend([lat, lng]);
-      });
-
-      // Outer casing for high contrast on both light and dark tiles
       routeCasingLayerRef.current = L.polyline(activePolylineCoords, {
         color: theme === 'dark' ? '#020617' : '#ffffff',
         weight: isRealStreets ? 8 : 6,
@@ -389,7 +461,6 @@ export const MapView: React.FC<MapViewProps> = ({
         lineCap: 'round',
       }).addTo(mapRef.current);
 
-      // Primary route line
       routeLayerRef.current = L.polyline(activePolylineCoords, {
         color: theme === 'dark' ? '#818cf8' : '#4f46e5',
         weight: isRealStreets ? 5 : 4,
@@ -398,17 +469,15 @@ export const MapView: React.FC<MapViewProps> = ({
         lineJoin: 'round',
         lineCap: 'round',
       }).addTo(mapRef.current);
-    }
 
-    // Ensure map dimensions are up to date before fitting bounds
-    mapRef.current.invalidateSize({ animate: false });
-
-    if (displayedStops.length > 0) {
-      mapRef.current.fitBounds(bounds, { padding: [54, 54], maxZoom: 16 });
-    } else {
-      mapRef.current.setView([origin.lat, origin.lng], 14);
+      if (isRealStreets && mapRef.current.getContainer()?.isConnected) {
+        const bounds = L.latLngBounds([L.latLng(origin.lat, origin.lng)]);
+        displayedStops.forEach((stop) => bounds.extend([stop.lat, stop.lng]));
+        activePolylineCoords.forEach(([lat, lng]) => bounds.extend([lat, lng]));
+        mapRef.current.fitBounds(bounds, { padding: [54, 54], maxZoom: 16, animate: false });
+      }
     }
-  }, [routeResult, displayedStops, origin, osrmRoute, theme]);
+  }, [osrmRoute, fallbackCoords, displayedStops, origin.lat, origin.lng, theme]);
 
   // Set Manual Origin
   const handleSetManualOrigin = async () => {
@@ -549,7 +618,6 @@ export const MapView: React.FC<MapViewProps> = ({
 
   // Save custom stop order helper
   const applyNewStopOrder = (nextOrder: string[]) => {
-    setCustomStopOrder(nextOrder);
     const updatedTrips = tripsData.trips.map((t) =>
       t.id === activeTrip.id ? { ...t, customOrder: nextOrder } : t
     );
@@ -613,7 +681,6 @@ export const MapView: React.FC<MapViewProps> = ({
 
   // Optimize (TSP Nearest Neighbor)
   const handleOptimizeRoute = () => {
-    setCustomStopOrder(null);
     const updatedTrips = tripsData.trips.map((t) =>
       t.id === activeTrip.id ? { ...t, customOrder: null } : t
     );
@@ -647,10 +714,10 @@ export const MapView: React.FC<MapViewProps> = ({
   };
 
   // Floating map controls
-  const handleZoomIn = () => mapRef.current?.zoomIn();
-  const handleZoomOut = () => mapRef.current?.zoomOut();
+  const handleZoomIn = () => mapRef.current?.zoomIn(1, { animate: false });
+  const handleZoomOut = () => mapRef.current?.zoomOut(1, { animate: false });
   const handleFitBounds = () => {
-    if (!mapRef.current) return;
+    if (!mapRef.current || !mapRef.current.getContainer()?.isConnected) return;
     mapRef.current.invalidateSize({ animate: false });
     const bounds = L.latLngBounds([L.latLng(origin.lat, origin.lng)]);
     displayedStops.forEach((s) => bounds.extend(L.latLng(s.lat, s.lng)));
@@ -658,9 +725,9 @@ export const MapView: React.FC<MapViewProps> = ({
       osrmRoute.coordinates.forEach(([lat, lng]) => bounds.extend([lat, lng]));
     }
     if (displayedStops.length > 0) {
-      mapRef.current.fitBounds(bounds, { padding: [54, 54], maxZoom: 16 });
+      mapRef.current.fitBounds(bounds, { padding: [54, 54], maxZoom: 16, animate: false });
     } else {
-      mapRef.current.setView([origin.lat, origin.lng], 14);
+      mapRef.current.setView([origin.lat, origin.lng], 14, { animate: false });
     }
   };
 
@@ -792,6 +859,8 @@ export const MapView: React.FC<MapViewProps> = ({
               !routeResult.googleMapsUrl ? 'disabled' : ''
             }`}
             aria-label="Abrir ruta en Google Maps"
+            aria-disabled={!routeResult.googleMapsUrl}
+            tabIndex={!routeResult.googleMapsUrl ? -1 : undefined}
             style={{ pointerEvents: routeResult.googleMapsUrl ? 'auto' : 'none' }}
           >
             <Navigation size={18} aria-hidden="true" />
@@ -995,9 +1064,7 @@ export const MapView: React.FC<MapViewProps> = ({
               </p>
             ) : (
               displayedStops.map((stop) => {
-                const orderedIndex = routeResult.orderedStops.findIndex(
-                  (s) => s.storeName === stop.storeName
-                );
+                const orderedIndex = orderedIndexMap.get(stop.storeName) ?? -1;
                 const isIncluded = Boolean(stop.isIncluded && orderedIndex !== -1);
                 const isZeroPending = stop.pendingItems.length === 0;
                 const isDragging = draggedStopName === stop.storeName;
@@ -1049,6 +1116,7 @@ export const MapView: React.FC<MapViewProps> = ({
                         <input
                           type="checkbox"
                           checked={isIncluded}
+                          aria-label={isIncluded ? `Quitar parada de ${stop.storeName} del viaje` : `Incluir parada de ${stop.storeName} en el viaje`}
                           onChange={() => handleToggleStopInclusion(stop.storeName)}
                         />
                       </label>
@@ -1123,6 +1191,7 @@ export const MapView: React.FC<MapViewProps> = ({
                               type="button"
                               className="btn-order-arrow"
                               title="Subir parada"
+                              aria-label={`Subir parada de ${stop.storeName}`}
                               disabled={orderedIndex === 0}
                               onClick={() => handleMoveStop(orderedIndex, 'up')}
                             >
@@ -1132,6 +1201,7 @@ export const MapView: React.FC<MapViewProps> = ({
                               type="button"
                               className="btn-order-arrow"
                               title="Bajar parada"
+                              aria-label={`Bajar parada de ${stop.storeName}`}
                               disabled={orderedIndex === routeResult.orderedStops.length - 1}
                               onClick={() => handleMoveStop(orderedIndex, 'down')}
                             >
@@ -1252,4 +1322,5 @@ export const MapView: React.FC<MapViewProps> = ({
       </div>
     </section>
   );
-};
+});
+MapView.displayName = 'MapView';

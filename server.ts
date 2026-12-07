@@ -60,7 +60,11 @@ export async function createApp(options?: {
   app.post('/api/parse-receipt', async (req: Request, res: Response) => {
     try {
       const { imageBase64, mimeType } = req.body || {};
-      if (!imageBase64 || typeof imageBase64 !== 'string' || imageBase64.trim().length < 20) {
+      const cleanBase64 =
+        typeof imageBase64 === 'string'
+          ? imageBase64.replace(/^data:[^;]+;base64,/, '').trim()
+          : '';
+      if (!imageBase64 || typeof imageBase64 !== 'string' || cleanBase64.length < 20) {
         res.status(400).json({
           success: false,
           error: 'Falta la imagen del ticket o el formato base64 es inválido.',
@@ -78,6 +82,20 @@ export async function createApp(options?: {
       res.status(200).json({ success: true, source: 'gemini', data: parsed });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
+      if (message === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({
+          success: false,
+          error: 'El servicio de análisis con IA no está configurado en el servidor.',
+        });
+        return;
+      }
+      if (message === 'INVALID_IMAGE_PAYLOAD') {
+        res.status(400).json({
+          success: false,
+          error: 'El formato de imagen recibido no es válido.',
+        });
+        return;
+      }
       res.status(500).json({
         success: false,
         error: message,
@@ -93,8 +111,15 @@ export async function createApp(options?: {
     res.status(404).json({ success: false, error: 'Endpoint de API no encontrado.' });
   });
 
-  // Manejador global de errores (por ejemplo si express.json recibe payload corrupto)
+  // Manejador global de errores (por ejemplo si express.json recibe payload corrupto o demasiado grande)
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+      res.status(413).json({
+        success: false,
+        error: 'La imagen supera el tamaño máximo permitido (15 MB).',
+      });
+      return;
+    }
     if (
       err &&
       (err.type === 'entity.parse.failed' ||
@@ -124,13 +149,21 @@ export async function createApp(options?: {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else if (
             normalizedPath.endsWith('/index.html') ||
-            normalizedPath.endsWith('index.html')
+            normalizedPath.endsWith('index.html') ||
+            normalizedPath.endsWith('/sw.js') ||
+            normalizedPath.endsWith('sw.js')
           ) {
             res.setHeader('Cache-Control', 'no-cache');
           }
         },
       })
     );
+    app.get('/assets/*all', (_req: Request, res: Response) => {
+      res.status(404).type('text/plain').send('Recurso no encontrado');
+    });
+    app.get('/icons/*all', (_req: Request, res: Response) => {
+      res.status(404).type('text/plain').send('Recurso no encontrado');
+    });
     app.get('*all', (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));

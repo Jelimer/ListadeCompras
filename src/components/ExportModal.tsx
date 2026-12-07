@@ -1,16 +1,44 @@
-import React from 'react';
+import React, { useState, useRef } from 'react';
 import { X, FileCode, FileSpreadsheet } from 'lucide-react';
-import { ShoppingItem } from '../types';
+import {
+  ShoppingItem,
+  PurchaseReceipt,
+  StoredStoreCoordinate,
+  JsonBackupExtras,
+} from '../types';
 import { exportJSON, exportCSV } from '../utils/exportImport';
+import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
-interface ExportModalProps {
+export interface ExportModalProps {
   items: ShoppingItem[];
   budget: number;
   isOpen: boolean;
   onClose: () => void;
+  receipts?: PurchaseReceipt[];
+  locationOrder?: string[];
+  storeCoordinates?: Record<string, StoredStoreCoordinate>;
 }
 
-export const ExportModal: React.FC<ExportModalProps> = ({ items, budget, isOpen, onClose }) => {
+export const ExportModal: React.FC<ExportModalProps> = ({
+  items,
+  budget,
+  isOpen,
+  onClose,
+  receipts,
+  locationOrder,
+  storeCoordinates,
+}) => {
+  const [includeFullBackup, setIncludeFullBackup] = useState(true);
+  const modalCardRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useModalAccessibility({
+    isOpen,
+    onClose,
+    containerRef: modalCardRef,
+    initialFocusRef: closeBtnRef,
+  });
+
   if (!isOpen) return null;
 
   const downloadFile = (content: string, filename: string, type: string) => {
@@ -27,7 +55,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({ items, budget, isOpen,
   };
 
   const handleExportJSON = () => {
-    const json = exportJSON(items, budget);
+    const extras: JsonBackupExtras | undefined = includeFullBackup
+      ? {
+          ...(receipts !== undefined ? { receipts } : {}),
+          ...(locationOrder !== undefined ? { locationOrder } : {}),
+          ...(storeCoordinates !== undefined ? { storeCoordinates } : {}),
+        }
+      : undefined;
+    const json = exportJSON(items, budget, extras);
     const dateStr = new Date().toISOString().split('T')[0];
     downloadFile(json, `lista-compras-${dateStr}.json`, 'application/json');
   };
@@ -38,14 +73,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({ items, budget, isOpen,
     downloadFile(csv, `lista-compras-${dateStr}.csv`, 'text/csv;charset=utf-8;');
   };
 
+  const receiptsCount = receipts?.length ?? 0;
+  const coordsCount = storeCoordinates ? Object.keys(storeCoordinates).length : 0;
+
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
-      <div className="modal-card">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="export-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal-card" ref={modalCardRef}>
         <div className="modal-header">
           <div className="modal-title-wrap">
-            <h3>Exportar Lista</h3>
+            <h3 id="export-modal-title">Exportar Lista</h3>
           </div>
-          <button type="button" className="modal-close-btn" aria-label="Cerrar ventana" onClick={onClose}>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="modal-close-btn"
+            aria-label="Cerrar ventana"
+            onClick={onClose}
+          >
             <X size={20} aria-hidden="true" />
           </button>
         </div>
@@ -54,6 +106,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({ items, budget, isOpen,
           <p className="modal-desc">
             Elige el formato en el que deseas exportar y guardar una copia de tu lista de compras:
           </p>
+
+          <div className="export-backup-option">
+            <label className="checkbox-container" style={{ fontSize: '13px', gap: '10px' }}>
+              <input
+                type="checkbox"
+                checked={includeFullBackup}
+                onChange={(e) => setIncludeFullBackup(e.target.checked)}
+              />
+              <span className="checkmark" />
+              <span>Incluir historial de tickets y ubicaciones GPS en el respaldo JSON</span>
+            </label>
+            <p
+              style={{
+                margin: '6px 0 0 28px',
+                fontSize: '12px',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              Respalda {receiptsCount} {receiptsCount === 1 ? 'ticket' : 'tickets'}, orden de comercios y {coordsCount} {coordsCount === 1 ? 'ubicación guardada' : 'ubicaciones guardadas'}.
+            </p>
+          </div>
 
           <div className="modal-actions-grid" style={{ marginTop: '16px' }}>
             <button type="button" className="btn btn-primary" onClick={handleExportJSON}>
