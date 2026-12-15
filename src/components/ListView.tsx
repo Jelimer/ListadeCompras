@@ -67,6 +67,24 @@ const TodayRouteSidePanel = React.lazy(() =>
   import('./TodayRouteSidePanel').then((m) => ({ default: m.TodayRouteSidePanel }))
 );
 
+const TodayPanelFallback: React.FC = () => (
+  <aside
+    className="today-side-panel today-side-panel-skeleton"
+    role="status"
+    aria-live="polite"
+    aria-label="Cargando panel de ruta diaria"
+  >
+    <div className="today-panel-header">
+      <div className="skeleton-block skeleton-line-md" />
+    </div>
+    <div className="skeleton-panel">
+      <div className="skeleton-block skeleton-line-sm" />
+      <div className="skeleton-block skeleton-panel-body" />
+    </div>
+    <span className="sr-only">Cargando ruta del día...</span>
+  </aside>
+);
+
 export { isPendingLocationName };
 
 interface ListViewProps {
@@ -95,6 +113,9 @@ interface ListViewProps {
   onOpenReplenish?: () => void;
   onOpenPriceHistory?: (item: ShoppingItem) => void;
   origin?: RouteOrigin;
+  theme?: 'light' | 'dark';
+  coordsVersion?: number;
+  onCoordsUpdated?: () => void;
   onEditStoreLocation?: (storeName: string) => void;
 }
 
@@ -255,6 +276,29 @@ const ProductStoreSelect: React.FC<ProductStoreSelectProps> = React.memo(({
   const [highlightIdx, setHighlightIdx] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+        setFilterText('');
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDownOutside);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside);
+    };
+  }, [isOpen]);
 
   const currentStore = (item.location && item.location.trim()) || 'General';
 
@@ -288,6 +332,10 @@ const ProductStoreSelect: React.FC<ProductStoreSelectProps> = React.memo(({
 
   const handleOpenToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (focusTimerRef.current) {
+      clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
     if (isOpen) {
       setIsOpen(false);
       setFilterText('');
@@ -295,7 +343,8 @@ const ProductStoreSelect: React.FC<ProductStoreSelectProps> = React.memo(({
       setIsOpen(true);
       setFilterText('');
       setHighlightIdx(0);
-      setTimeout(() => {
+      focusTimerRef.current = setTimeout(() => {
+        focusTimerRef.current = null;
         inputRef.current?.focus();
       }, 20);
     }
@@ -346,6 +395,7 @@ const ProductStoreSelect: React.FC<ProductStoreSelectProps> = React.memo(({
               type="text"
               className="product-store-search-input"
               placeholder="Buscar o nuevo local..."
+              aria-label={`Buscar o crear nuevo local para ${item.name}`}
               value={filterText}
               onChange={(e) => {
                 setFilterText(e.target.value);
@@ -391,8 +441,8 @@ const ProductStoreSelect: React.FC<ProductStoreSelectProps> = React.memo(({
                   }`}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    handlePickStore(st);
                   }}
+                  onClick={() => handlePickStore(st)}
                 >
                   <MapPin size={12} className="opt-pin" aria-hidden="true" />
                   <span className="opt-name">{st}</span>
@@ -411,8 +461,8 @@ const ProductStoreSelect: React.FC<ProductStoreSelectProps> = React.memo(({
                 }`}
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  handlePickStore(trimmedQuery);
                 }}
+                onClick={() => handlePickStore(trimmedQuery)}
               >
                 <Plus size={12} className="opt-pin" aria-hidden="true" />
                 <span className="opt-name">Enviar a &ldquo;{trimmedQuery}&rdquo;</span>
@@ -523,6 +573,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           className="edit-input-name"
           value={name}
           placeholder="Producto"
+          aria-label="Nombre del producto"
           onChange={(e) => setName(e.target.value)}
           autoFocus
         />
@@ -532,6 +583,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           className="edit-input-qty"
           value={qty}
           placeholder="Cant."
+          aria-label="Cantidad"
           onChange={(e) => setQty(e.target.value)}
         />
         <input
@@ -540,6 +592,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           className="edit-input-price"
           value={price}
           placeholder="Precio unit."
+          aria-label="Precio unitario"
           onChange={(e) => setPrice(e.target.value)}
         />
         <input
@@ -547,6 +600,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           className="edit-input-loc"
           value={loc}
           placeholder="Lugar"
+          aria-label="Lugar o comercio"
           list="location-suggestions"
           onChange={(e) => setLoc(e.target.value)}
         />
@@ -555,6 +609,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           className="edit-input-cat"
           value={cat}
           placeholder="Categoría"
+          aria-label="Categoría"
           list="category-suggestions"
           onChange={(e) => setCat(e.target.value)}
         />
@@ -563,6 +618,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           className="edit-input-cat"
           value={date}
           placeholder="Fecha compra (DD/MM/AAAA)"
+          aria-label="Fecha de compra"
           title="Fecha de compra (opcional)"
           onChange={(e) => setDate(e.target.value)}
         />
@@ -575,7 +631,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           aria-label="Guardar cambios"
           onClick={handleSave}
         >
-          <Check size={16} />
+          <Check size={16} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -584,7 +640,7 @@ export const ItemEditRow: React.FC<ItemEditRowProps> = ({ item, onSave, onCancel
           aria-label="Cancelar edición"
           onClick={onCancel}
         >
-          <X size={16} />
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -898,6 +954,15 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
   const [quickAddSelectedExisting, setQuickAddSelectedExisting] = useState<CatalogProductSuggestion | null>(null);
   const [showQuickAddSuggestions, setShowQuickAddSuggestions] = useState(false);
   const [quickAddHighlightedIndex, setQuickAddHighlightedIndex] = useState(-1);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) {
+        clearTimeout(blurTimerRef.current);
+      }
+    };
+  }, []);
 
   const quickAddNameSuggestions = useMemo(() => {
     const q = normalizeLocKey(quickAddName);
@@ -992,6 +1057,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
             type="text"
             className="card-quick-input-name"
             placeholder="Nombre del producto..."
+            aria-label={`Nombre del producto para ${storeName}`}
             value={quickAddName}
             autoFocus
             autoComplete="off"
@@ -1008,10 +1074,20 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
               }
             }}
             onFocus={() => {
+              if (blurTimerRef.current) {
+                clearTimeout(blurTimerRef.current);
+                blurTimerRef.current = null;
+              }
               if (quickAddName.trim()) setShowQuickAddSuggestions(true);
             }}
             onBlur={() => {
-              setTimeout(() => setShowQuickAddSuggestions(false), 200);
+              if (blurTimerRef.current) {
+                clearTimeout(blurTimerRef.current);
+              }
+              blurTimerRef.current = setTimeout(() => {
+                blurTimerRef.current = null;
+                setShowQuickAddSuggestions(false);
+              }, 200);
             }}
             onKeyDown={(e) => {
               if (!showQuickAddSuggestions || quickAddNameSuggestions.length === 0) return;
@@ -1092,6 +1168,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
           inputMode="decimal"
           className="card-quick-input-qty"
           placeholder="Cant."
+          aria-label={`Cantidad para ${storeName}`}
           value={quickAddQty}
           onChange={(e) => setQuickAddQty(e.target.value)}
         />
@@ -1101,6 +1178,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
           inputMode="decimal"
           className="card-quick-input-price"
           placeholder="$ Precio"
+          aria-label={`Precio unitario para ${storeName}`}
           value={quickAddPrice}
           onChange={(e) => setQuickAddPrice(e.target.value)}
         />
@@ -1109,6 +1187,7 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
           type="submit"
           className="btn btn-primary btn-sm btn-card-quick-submit"
           title="Añadir a este comercio"
+          aria-label={`Añadir producto a ${storeName}`}
         >
           <Plus size={14} aria-hidden="true" />
           <span>Añadir</span>
@@ -1134,6 +1213,8 @@ interface StoreInlineSearchAddProps {
   storeName: string;
   storeAllItems: ShoppingItem[];
   catalogProducts: CatalogProductSuggestion[];
+  getCatalogProducts?: () => CatalogProductSuggestion[];
+  onOpenChange?: (storeName: string, isOpen: boolean) => void;
   findItemById: (id: string) => ShoppingItem | undefined;
   onAddItem: (item: Omit<ShoppingItem, 'id' | 'timestamp' | 'updatedAt'>) => void;
   onUpdateItem: (id: string, updates: Partial<ShoppingItem>) => void;
@@ -1145,6 +1226,8 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
   storeName,
   storeAllItems,
   catalogProducts,
+  getCatalogProducts,
+  onOpenChange,
   findItemById,
   onAddItem,
   onUpdateItem,
@@ -1165,6 +1248,19 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDownOutside);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownOutside);
+    };
+  }, [isOpen]);
 
   const flashFeedback = useCallback((msg: string) => {
     setFeedback(msg);
@@ -1216,9 +1312,10 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
   }, [storeAllItems, normQuery]);
 
   const otherStoreMatches = useMemo(() => {
-    if (!normQuery) return [];
+    if (!normQuery || !isOpen) return [];
+    const activeCatalog = getCatalogProducts ? getCatalogProducts() : catalogProducts;
     const storeNamesSet = new Set(storeMatches.map((m) => normalizeLocKey(m.name)));
-    return catalogProducts
+    return activeCatalog
       .filter((prod) => {
         if (normalizeLocKey(prod.location) === normStoreKey) return false;
         if (storeNamesSet.has(prod.normName)) return false;
@@ -1231,7 +1328,7 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
         );
       })
       .slice(0, 3);
-  }, [catalogProducts, storeMatches, normStoreKey, normQuery, cleanSkuQuery]);
+  }, [isOpen, getCatalogProducts, catalogProducts, storeMatches, normStoreKey, normQuery, cleanSkuQuery]);
 
   const canCreateNew = trimmedQuery.length > 0 && !hasExactStoreMatch;
 
@@ -1330,6 +1427,24 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
   );
 
   const showDropdown = isOpen && trimmedQuery.length > 0;
+  const prevShowDropdownRef = useRef(false);
+
+  useEffect(() => {
+    if (prevShowDropdownRef.current !== showDropdown) {
+      prevShowDropdownRef.current = showDropdown;
+      onOpenChange?.(storeName, showDropdown);
+    }
+  }, [showDropdown, storeName, onOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      if (prevShowDropdownRef.current) {
+        prevShowDropdownRef.current = false;
+        onOpenChange?.(storeName, false);
+      }
+    };
+  }, [storeName, onOpenChange]);
+
   let runningIdx = 0;
 
   return (
@@ -1448,8 +1563,8 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
                 className={`store-inline-add-btn ${highlightIdx === idx ? 'is-highlighted' : ''}`}
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  handleCreateNew();
                 }}
+                onClick={handleCreateNew}
               >
                 <Plus size={14} aria-hidden="true" />
                 <span>
@@ -1472,8 +1587,8 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
                 className={`store-inline-match-row ${highlightIdx === idx ? 'is-highlighted' : ''}`}
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  handleSelectStoreItem(it);
                 }}
+                onClick={() => handleSelectStoreItem(it)}
               >
                 <div className="store-inline-match-left">
                   <span className="item-sku-code tabular-nums">{sku}</span>
@@ -1511,8 +1626,8 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
                 }`}
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  handleCreateNew();
                 }}
+                onClick={handleCreateNew}
               >
                 <Plus size={14} aria-hidden="true" />
                 <span>
@@ -1540,8 +1655,8 @@ const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
                     }`}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      handleBringOtherItem(sug);
                     }}
+                    onClick={() => handleBringOtherItem(sug)}
                   >
                     <div className="store-inline-match-left">
                       <span className="item-sku-code tabular-nums">{sug.skuCode}</span>
@@ -1576,8 +1691,11 @@ export interface StoreGroupCardProps {
   isDragging: boolean;
   isDragOver: boolean;
   isQuickAddOpen: boolean;
+  isInlineSearchOpen?: boolean;
   editingId: string | null;
   catalogProducts: CatalogProductSuggestion[];
+  getCatalogProducts?: () => CatalogProductSuggestion[];
+  onInlineSearchOpenChange?: (storeName: string, isOpen: boolean) => void;
   distinctLocations: string[];
   findItemById: (id: string) => ShoppingItem | undefined;
   onToggleGroupCollapse: (location: string) => void;
@@ -1616,6 +1734,8 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
     isQuickAddOpen,
     editingId,
     catalogProducts,
+    getCatalogProducts,
+    onInlineSearchOpenChange,
     distinctLocations,
     findItemById,
     onToggleGroupCollapse,
@@ -1655,48 +1775,54 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
         onDrop={(e) => onStoreDrop(e, group.location)}
         onDragEnd={onStoreDragEnd}
       >
-        <div
-          className="location-header"
-          role="button"
-          tabIndex={0}
-          aria-expanded={!isCollapsed}
-          onClick={() => onToggleGroupCollapse(group.location)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onToggleGroupCollapse(group.location);
-            }
-          }}
-        >
+        <div className="location-header">
           <div className="location-title-toggle">
             <span
               className="store-drag-grip"
               title="Arrastrar para reordenar comercio"
+              aria-hidden="true"
               onClick={(e) => e.stopPropagation()}
             >
               <GripVertical size={16} aria-hidden="true" />
             </span>
-            <ChevronDown
-              size={18}
-              className={`store-collapse-chevron ${isCollapsed ? 'is-collapsed' : ''}`}
-              aria-hidden="true"
-            />
-            <MapPin size={17} className="loc-pin-icon" aria-hidden="true" />
-            <span className="location-name" title={group.location}>
-              {group.location}
-            </span>
-            <span
-              className={`location-count-badge tabular-nums ${
-                group.pendingCount === 0 ? 'badge-zero' : ''
-              }`}
+            <div
+              className="location-title-trigger"
+              role="button"
+              tabIndex={0}
+              aria-expanded={!isCollapsed}
+              aria-label={`${isCollapsed ? 'Expandir' : 'Contraer'} comercio ${group.location}`}
+              onClick={() => onToggleGroupCollapse(group.location)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onToggleGroupCollapse(group.location);
+                }
+              }}
             >
-              {formatNumber(group.pendingCount, 0)}{' '}
-              {group.pendingCount === 1 ? 'pendiente' : 'pendientes'}
-            </span>
+              <ChevronDown
+                size={18}
+                className={`store-collapse-chevron ${isCollapsed ? 'is-collapsed' : ''}`}
+                aria-hidden="true"
+              />
+              <MapPin size={17} className="loc-pin-icon" aria-hidden="true" />
+              <span className="location-name" title={group.location}>
+                {group.location}
+              </span>
+              <span
+                className={`location-count-badge tabular-nums ${
+                  group.pendingCount === 0 ? 'badge-zero' : ''
+                }`}
+              >
+                {formatNumber(group.pendingCount, 0)}{' '}
+                {group.pendingCount === 1 ? 'pendiente' : 'pendientes'}
+              </span>
+            </div>
             <StoreInlineSearchAdd
               storeName={group.location}
               storeAllItems={storeAllItems}
               catalogProducts={catalogProducts}
+              getCatalogProducts={getCatalogProducts}
+              onOpenChange={onInlineSearchOpenChange}
               findItemById={findItemById}
               onAddItem={onAddItem}
               onUpdateItem={onUpdateItem}
@@ -1725,6 +1851,7 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
                 type="button"
                 className="btn-collapse-section-inline"
                 title={`Resetear los ${group.completedCount} productos comprados de ${group.location} a pendientes (sin borrarlos)`}
+                aria-label={`Resetear ${formatNumber(group.completedCount, 0)} productos comprados de ${group.location}`}
                 onClick={() => onResetStoreCompleted(group.location)}
               >
                 <RotateCcw size={13} aria-hidden="true" />
@@ -1750,7 +1877,7 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
                 disabled={groupIdx === 0}
                 onClick={() => onReorderLocation('up', group.location)}
               >
-                <ChevronUp size={15} />
+                <ChevronUp size={15} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -1760,7 +1887,7 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
                 disabled={groupIdx === totalGroups - 1}
                 onClick={() => onReorderLocation('down', group.location)}
               >
-                <ChevronDown size={15} />
+                <ChevronDown size={15} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -1896,6 +2023,7 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
     if (prev.isDragging !== next.isDragging) return false;
     if (prev.isDragOver !== next.isDragOver) return false;
     if (prev.isQuickAddOpen !== next.isQuickAddOpen) return false;
+    if (Boolean(prev.isInlineSearchOpen) !== Boolean(next.isInlineSearchOpen)) return false;
     if (prev.groupIdx !== next.groupIdx) return false;
     if (prev.totalGroups !== next.totalGroups) return false;
 
@@ -1926,7 +2054,22 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
       }
     }
 
-    if (prev.catalogProducts !== next.catalogProducts || prev.findItemById !== next.findItemById) {
+    if (
+      prev.getCatalogProducts !== next.getCatalogProducts ||
+      prev.onInlineSearchOpenChange !== next.onInlineSearchOpenChange ||
+      prev.findItemById !== next.findItemById
+    ) {
+      return false;
+    }
+
+    if (
+      (!next.getCatalogProducts ||
+        next.isQuickAddOpen ||
+        prev.isQuickAddOpen ||
+        Boolean(next.isInlineSearchOpen) ||
+        Boolean(prev.isInlineSearchOpen)) &&
+      prev.catalogProducts !== next.catalogProducts
+    ) {
       return false;
     }
 
@@ -1949,7 +2092,12 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
     if (prev.onResetItem !== next.onResetItem) return false;
     if (prev.onDeleteItem !== next.onDeleteItem) return false;
     if (prev.onOpenPriceHistory !== next.onOpenPriceHistory) return false;
-    if (prev.distinctLocations !== next.distinctLocations) return false;
+    if (prev.distinctLocations !== next.distinctLocations) {
+      if (prev.distinctLocations.length !== next.distinctLocations.length) return false;
+      for (let i = 0; i < prev.distinctLocations.length; i++) {
+        if (prev.distinctLocations[i] !== next.distinctLocations[i]) return false;
+      }
+    }
     if (prev.onProductDateChange !== next.onProductDateChange) return false;
     if (prev.onMoveItemToStore !== next.onMoveItemToStore) return false;
     if (prev.onPromoteStoreToTop !== next.onPromoteStoreToTop) return false;
@@ -1995,6 +2143,15 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
   const [selectedExistingItem, setSelectedExistingItem] = useState<CatalogProductSuggestion | null>(null);
   const [showNameSuggestions, setShowNameSuggestions] = useState(false);
   const [highlightedSugIndex, setHighlightedSugIndex] = useState(-1);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) {
+        clearTimeout(blurTimerRef.current);
+      }
+    };
+  }, []);
 
   const nameSuggestions = useMemo(() => {
     const q = normalizeLocKey(name);
@@ -2198,10 +2355,20 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
             }
           }}
           onFocus={() => {
+            if (blurTimerRef.current) {
+              clearTimeout(blurTimerRef.current);
+              blurTimerRef.current = null;
+            }
             if (name.trim()) setShowNameSuggestions(true);
           }}
           onBlur={() => {
-            setTimeout(() => setShowNameSuggestions(false), 200);
+            if (blurTimerRef.current) {
+              clearTimeout(blurTimerRef.current);
+            }
+            blurTimerRef.current = setTimeout(() => {
+              blurTimerRef.current = null;
+              setShowNameSuggestions(false);
+            }, 200);
           }}
           onKeyDown={(e) => {
             if (!showNameSuggestions || nameSuggestions.length === 0) return;
@@ -2432,18 +2599,31 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
   onOpenReplenish,
   onOpenPriceHistory,
   origin,
+  theme = 'light',
+  coordsVersion: coordsVersionProp = 0,
+  onCoordsUpdated: onCoordsUpdatedProp,
   onEditStoreLocation,
 }) => {
   // Versión de coordenadas para refrescar el mapa lateral al guardar direcciones
-  const [coordsVersion, setCoordsVersion] = useState(0);
+  const [localCoordsVersion, setLocalCoordsVersion] = useState(0);
   const handleCoordsUpdated = useCallback(() => {
-    setCoordsVersion((v) => v + 1);
-  }, []);
+    setLocalCoordsVersion((v) => v + 1);
+    onCoordsUpdatedProp?.();
+  }, [onCoordsUpdatedProp]);
+  const effectiveCoordsVersion = coordsVersionProp + localCoordsVersion;
 
   // Quick-Add directo en tarjeta de comercio (comercio con formulario activo)
   const [quickAddStore, setQuickAddStore] = useState<string | null>(null);
   const quickAddStoreRef = useRef<string | null>(quickAddStore);
   quickAddStoreRef.current = quickAddStore;
+
+  const [openInlineSearchStore, setOpenInlineSearchStore] = useState<string | null>(null);
+  const handleInlineSearchOpenChange = useCallback((storeName: string, open: boolean) => {
+    setOpenInlineSearchStore((prev) => {
+      if (open) return storeName;
+      return prev === storeName ? null : prev;
+    });
+  }, []);
 
   const itemsRef = useRef<ShoppingItem[]>(items);
   itemsRef.current = items;
@@ -2685,7 +2865,9 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     return map;
   }, [items]);
 
-  // Catálogo deduplicado de productos para autocompletado y reuso de ID (con normName precalculado)
+  // Catálogo deduplicado de productos para autocompletado y reuso de ID (con normName precalculado y referencias estables)
+  const prevCatalogMapRef = useRef<Map<string, CatalogProductSuggestion>>(new Map());
+  const prevCatalogListRef = useRef<CatalogProductSuggestion[]>([]);
   const catalogProducts = useMemo(() => {
     const map = new Map<string, CatalogProductSuggestion>();
     for (const it of items) {
@@ -2694,6 +2876,10 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
       const key = cleanName.toLowerCase();
       const normName = normalizeLocKey(cleanName);
       const sku = it.skuCode || formatSkuCode(it.seqNumber || 1);
+      const unitPrice = Number(it.unitPrice) || 0;
+      const completed = Boolean(it.completed);
+      const category = it.category || 'General';
+      const location = it.location || 'General';
       const existing = map.get(key);
       if (!existing) {
         map.set(key, {
@@ -2702,35 +2888,70 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
           seqNumber: it.seqNumber,
           name: cleanName,
           normName,
-          category: it.category || 'General',
-          location: it.location || 'General',
-          unitPrice: Number(it.unitPrice) || 0,
-          completed: Boolean(it.completed),
-          quantity: Number(it.quantity) || 1,
+          category,
+          location,
+          unitPrice,
+          completed,
         });
-      } else {
-        if (!it.completed && existing.completed) {
-          map.set(key, {
-            id: it.id,
-            skuCode: sku,
-            seqNumber: it.seqNumber,
-            name: cleanName,
-            normName,
-            category: it.category || existing.category,
-            location: it.location || existing.location,
-            unitPrice: (Number(it.unitPrice) || 0) > 0 ? Number(it.unitPrice) : existing.unitPrice,
-            completed: false,
-            quantity: Number(it.quantity) || 1,
-          });
-        }
+      } else if (!completed && existing.completed) {
+        map.set(key, {
+          id: it.id,
+          skuCode: sku,
+          seqNumber: it.seqNumber,
+          name: cleanName,
+          normName,
+          category: category || existing.category,
+          location: location || existing.location,
+          unitPrice: unitPrice > 0 ? unitPrice : existing.unitPrice,
+          completed: false,
+        });
       }
     }
-    return Array.from(map.values());
+
+    const prevMap = prevCatalogMapRef.current;
+    const nextList: CatalogProductSuggestion[] = [];
+    const nextMap = new Map<string, CatalogProductSuggestion>();
+    let changed = map.size !== prevCatalogListRef.current.length;
+
+    let idx = 0;
+    for (const [key, candidate] of map) {
+      const prevEntry = prevMap.get(key);
+      if (
+        prevEntry &&
+        prevEntry.id === candidate.id &&
+        prevEntry.skuCode === candidate.skuCode &&
+        prevEntry.name === candidate.name &&
+        prevEntry.category === candidate.category &&
+        prevEntry.location === candidate.location &&
+        prevEntry.unitPrice === candidate.unitPrice &&
+        prevEntry.completed === candidate.completed
+      ) {
+        nextList.push(prevEntry);
+        nextMap.set(key, prevEntry);
+        if (prevCatalogListRef.current[idx] !== prevEntry) changed = true;
+      } else {
+        nextList.push(candidate);
+        nextMap.set(key, candidate);
+        changed = true;
+      }
+      idx++;
+    }
+
+    if (!changed) {
+      return prevCatalogListRef.current;
+    }
+    prevCatalogMapRef.current = nextMap;
+    prevCatalogListRef.current = nextList;
+    return nextList;
   }, [items]);
+
+  const catalogProductsRef = useRef<CatalogProductSuggestion[]>(catalogProducts);
+  catalogProductsRef.current = catalogProducts;
+  const getCatalogProducts = useCallback(() => catalogProductsRef.current, []);
 
   const nextSeqSkuCode = useMemo(() => getNextSequentialSku(items).skuCode, [items]);
 
-  // Suggestions (reutiliza props de App si están disponibles)
+  // Suggestions (reutiliza props de App si están disponibles, estabilizando referencia)
   const computedCategories = useMemo(() => {
     if (distinctCategoriesProp) return distinctCategoriesProp;
     const set = new Set<string>();
@@ -2751,8 +2972,31 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [distinctLocationsProp, items]);
 
-  const distinctCategories = computedCategories;
-  const distinctLocations = computedLocations;
+  const prevDistinctCategoriesRef = useRef<string[]>([]);
+  const distinctCategories = useMemo(() => {
+    const prev = prevDistinctCategoriesRef.current;
+    if (
+      prev.length === computedCategories.length &&
+      prev.every((val, i) => val === computedCategories[i])
+    ) {
+      return prev;
+    }
+    prevDistinctCategoriesRef.current = computedCategories;
+    return computedCategories;
+  }, [computedCategories]);
+
+  const prevDistinctLocationsRef = useRef<string[]>([]);
+  const distinctLocations = useMemo(() => {
+    const prev = prevDistinctLocationsRef.current;
+    if (
+      prev.length === computedLocations.length &&
+      prev.every((val, i) => val === computedLocations[i])
+    ) {
+      return prev;
+    }
+    prevDistinctLocationsRef.current = computedLocations;
+    return computedLocations;
+  }, [computedLocations]);
 
   const matchesChipFilter = useCallback(
     (item: ShoppingItem): boolean => {
@@ -3402,21 +3646,21 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
             }`}
             aria-label="Productos por averiguar o sin lugar asignado"
           >
-            <div
-              className="pending-location-header pending-collapsible-trigger"
-              role="button"
-              tabIndex={0}
-              aria-expanded={!isPendingSectionCollapsed}
-              onClick={() => onToggleGroupCollapse(PENDING_SECTION_COLLAPSE_KEY)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onToggleGroupCollapse(PENDING_SECTION_COLLAPSE_KEY);
-                }
-              }}
-            >
+            <div className="pending-location-header">
               <div className="pending-header-top-row">
-                <div className="pending-title-group">
+                <div
+                  className="pending-title-group pending-collapsible-trigger"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={!isPendingSectionCollapsed}
+                  onClick={() => onToggleGroupCollapse(PENDING_SECTION_COLLAPSE_KEY)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onToggleGroupCollapse(PENDING_SECTION_COLLAPSE_KEY);
+                    }
+                  }}
+                >
                   {isPendingSectionCollapsed ? (
                     <ChevronRight size={19} className="pending-chevron" aria-hidden="true" />
                   ) : (
@@ -3432,10 +3676,7 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
                 <button
                   type="button"
                   className="btn-collapse-section-inline"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleGroupCollapse(PENDING_SECTION_COLLAPSE_KEY);
-                  }}
+                  onClick={() => onToggleGroupCollapse(PENDING_SECTION_COLLAPSE_KEY)}
                   aria-label={
                     isPendingSectionCollapsed
                       ? 'Expandir lista Por averiguar'
@@ -3532,6 +3773,7 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
                             type="text"
                             className="pending-custom-store-input"
                             placeholder="Nombre del comercio..."
+                            aria-label={`Nombre del nuevo comercio para ${item.name}`}
                             value={pendingCustomStoreMap[item.id] || ''}
                             onChange={(e) =>
                               setPendingCustomStoreMap({
@@ -3634,8 +3876,11 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
                       isDragging={isDragging}
                       isDragOver={isDragOver}
                       isQuickAddOpen={isQuickAddOpen}
+                      isInlineSearchOpen={openInlineSearchStore === group.location}
                       editingId={editingId}
                       catalogProducts={catalogProducts}
+                      getCatalogProducts={getCatalogProducts}
+                      onInlineSearchOpenChange={handleInlineSearchOpenChange}
                       distinctLocations={distinctLocations}
                       findItemById={findItemById}
                       onToggleGroupCollapse={onToggleGroupCollapse}
@@ -3668,13 +3913,14 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
           </div>
 
           {hasRoutePanelItems && (
-            <Suspense fallback={null}>
+            <Suspense fallback={<TodayPanelFallback />}>
               <TodayRouteSidePanel
                 todayItems={todayScheduledItems}
                 tomorrowItems={tomorrowScheduledItems}
                 upcomingWeekItems={upcomingWeekScheduledItems}
                 origin={origin}
-                coordsVersion={coordsVersion}
+                theme={theme}
+                coordsVersion={effectiveCoordsVersion}
                 onToggleCompleted={onToggleCompleted}
                 onClearTodayDate={handleClearTodayDate}
                 onMoveToToday={handleMoveToToday}

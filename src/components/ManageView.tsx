@@ -417,12 +417,14 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
       tabIndex={0}
     >
       {/* Subnavegación de Gestión */}
-      <div className="manage-header-tabs" role="tablist">
+      <div className="manage-header-tabs" role="tablist" aria-label="Secciones de catálogo y locales">
         <button
+          id="manage-tab-products"
           type="button"
           className={`manage-tab-btn ${activeTab === 'products' ? 'active' : ''}`}
           role="tab"
           aria-selected={activeTab === 'products'}
+          aria-controls="manage-panel-products"
           onClick={() => setActiveTab('products')}
         >
           <Package size={17} aria-hidden="true" />
@@ -439,10 +441,12 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
         </button>
 
         <button
+          id="manage-tab-stores"
           type="button"
           className={`manage-tab-btn ${activeTab === 'stores' ? 'active' : ''}`}
           role="tab"
           aria-selected={activeTab === 'stores'}
+          aria-controls="manage-panel-stores"
           onClick={() => setActiveTab('stores')}
         >
           <Building2 size={17} aria-hidden="true" />
@@ -455,7 +459,12 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
           PESTAÑA 1: CATÁLOGO DE PRODUCTOS Y DETECCIÓN DE DUPLICADOS
           ==================================================================== */}
       {activeTab === 'products' && (
-        <div className="manage-tab-content">
+        <div
+          id="manage-panel-products"
+          className="manage-tab-content"
+          role="tabpanel"
+          aria-labelledby="manage-tab-products"
+        >
           {/* Métricas del Catálogo */}
           <div className="manage-metrics-grid">
             <div className="manage-metric-card">
@@ -468,6 +477,8 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
               className={`manage-metric-card ${duplicateGroups.length > 0 ? 'card-warning-alert' : ''}`}
               role="button"
               tabIndex={0}
+              aria-pressed={onlyDuplicates}
+              aria-label="Filtrar posibles productos duplicados"
               onClick={() => setOnlyDuplicates(!onlyDuplicates)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -579,6 +590,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                               type="button"
                               className="btn-action-icon btn-delete"
                               title={`Eliminar este producto individualmente (${it.skuCode || ''} "${it.name}")`}
+                              aria-label={`Eliminar duplicado ${it.skuCode || ''} ${it.name}`.trim()}
                               onClick={() => {
                                 setConfirmDialog({
                                   title: 'Eliminar producto duplicado',
@@ -592,7 +604,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                                 });
                               }}
                             >
-                              <Trash2 size={15} />
+                              <Trash2 size={15} aria-hidden="true" />
                             </button>
                           </div>
                         </div>
@@ -612,6 +624,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                 type="search"
                 className="manage-search-input"
                 placeholder="Buscar por nombre de producto, #SKU (#001), comercio o categoría..."
+                aria-label="Buscar productos por nombre, SKU, comercio o categoría"
                 value={productSearch}
                 onChange={(e) => setProductSearch(e.target.value)}
               />
@@ -621,19 +634,21 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                   className="btn-clear-search"
                   onClick={() => setProductSearch('')}
                   title="Limpiar búsqueda"
+                  aria-label="Limpiar búsqueda de productos"
                 >
-                  <X size={15} />
+                  <X size={15} aria-hidden="true" />
                 </button>
               )}
             </div>
 
             <div className="manage-filter-selects">
               <div className="filter-select-wrap">
-                <Tag size={15} className="filter-icon" />
+                <Tag size={15} className="filter-icon" aria-hidden="true" />
                 <select
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
                   className="manage-select"
+                  aria-label="Filtrar productos por categoría"
                 >
                   <option value="ALL">Todas las categorías ({distinctCategories.length})</option>
                   {distinctCategories.map((c) => (
@@ -645,11 +660,12 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
               </div>
 
               <div className="filter-select-wrap">
-                <Store size={15} className="filter-icon" />
+                <Store size={15} className="filter-icon" aria-hidden="true" />
                 <select
                   value={storeFilter}
                   onChange={(e) => setStoreFilter(e.target.value)}
                   className="manage-select"
+                  aria-label="Filtrar productos por comercio"
                 >
                   <option value="ALL">Todos los comercios ({distinctStores.length})</option>
                   {distinctStores.map((s) => (
@@ -796,7 +812,19 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
 
                   if (isEditing) {
                     return (
-                      <div key={item.id} className="table-row editing-table-row">
+                      <div
+                        key={item.id}
+                        className="table-row editing-table-row"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            saveEditItem(item.id);
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setEditingItemId(null);
+                          }
+                        }}
+                      >
                         <div className="col-sku">
                           <input
                             type="text"
@@ -804,6 +832,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                             value={editSku}
                             onChange={(e) => setEditSku(e.target.value)}
                             title="Código SKU / ID consecutivo"
+                            aria-label="Código SKU o ID consecutivo"
                           />
                         </div>
                         <div className="col-product">
@@ -812,6 +841,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                             className="input-inline-name"
                             value={editName}
                             placeholder="Nombre del producto"
+                            aria-label="Nombre del producto"
                             onChange={(e) => setEditName(e.target.value)}
                             autoFocus
                           />
@@ -823,6 +853,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                             className="input-inline-cat"
                             value={editCat}
                             placeholder="Categoría"
+                            aria-label="Categoría del producto"
                             onChange={(e) => setEditCat(e.target.value)}
                           />
                           <datalist id="manage-category-list">
@@ -838,6 +869,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                             className="input-inline-loc"
                             value={editLoc}
                             placeholder="Local / Negocio"
+                            aria-label="Local o comercio del producto"
                             onChange={(e) => setEditLoc(e.target.value)}
                           />
                           <datalist id="manage-store-list">
@@ -853,6 +885,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                             className="input-inline-qty"
                             value={editQty}
                             placeholder="Cant."
+                            aria-label="Cantidad del producto"
                             onChange={(e) => setEditQty(e.target.value)}
                           />
                           <input
@@ -861,6 +894,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                             className="input-inline-price"
                             value={editPrice}
                             placeholder="$ Precio"
+                            aria-label="Precio unitario del producto"
                             onChange={(e) => setEditPrice(e.target.value)}
                           />
                         </div>
@@ -872,17 +906,19 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                             type="button"
                             className="btn-action-icon btn-save"
                             title="Guardar cambios"
+                            aria-label={`Guardar cambios de ${item.name}`}
                             onClick={() => saveEditItem(item.id)}
                           >
-                            <Check size={16} />
+                            <Check size={16} aria-hidden="true" />
                           </button>
                           <button
                             type="button"
                             className="btn-action-icon btn-cancel"
                             title="Cancelar"
+                            aria-label={`Cancelar edición de ${item.name}`}
                             onClick={() => setEditingItemId(null)}
                           >
-                            <X size={16} />
+                            <X size={16} aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -994,7 +1030,12 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
           PESTAÑA 2: GESTIÓN DE LOCALES, NEGOCIOS Y UBICACIONES
           ==================================================================== */}
       {activeTab === 'stores' && (
-        <div className="manage-tab-content">
+        <div
+          id="manage-panel-stores"
+          className="manage-tab-content"
+          role="tabpanel"
+          aria-labelledby="manage-tab-stores"
+        >
           {/* Métricas de Comercios */}
           <div className="manage-metrics-grid">
             <div className="manage-metric-card">
@@ -1015,6 +1056,8 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
               className="manage-metric-card"
               role="button"
               tabIndex={0}
+              aria-pressed={onlyWithoutLocation}
+              aria-label="Filtrar comercios sin ubicación en el mapa"
               onClick={() => setOnlyWithoutLocation(!onlyWithoutLocation)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -1042,9 +1085,21 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                 type="search"
                 className="manage-search-input"
                 placeholder="Buscar local o negocio por nombre o dirección..."
+                aria-label="Buscar local o negocio por nombre o dirección"
                 value={storeSearch}
                 onChange={(e) => setStoreSearch(e.target.value)}
               />
+              {storeSearch && (
+                <button
+                  type="button"
+                  className="btn-clear-search"
+                  onClick={() => setStoreSearch('')}
+                  title="Limpiar búsqueda"
+                  aria-label="Limpiar búsqueda de locales"
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             <button
@@ -1128,6 +1183,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                           type="button"
                           className="btn btn-sm btn-outline-danger"
                           title="Quitar ubicación guardada de este comercio"
+                          aria-label={`Quitar ubicación guardada de ${st.name}`}
                           onClick={() => {
                             setConfirmDialog({
                               title: 'Quitar ubicación',
@@ -1137,12 +1193,13 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                               onConfirm: () => {
                                 removeStoreCoordinate(st.name);
                                 setStoredCoords(loadStoredCoordinates());
+                                window.dispatchEvent(new CustomEvent('store-coords-changed'));
                                 setConfirmDialog(null);
                               },
                             });
                           }}
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={13} aria-hidden="true" />
                         </button>
                       )}
 
@@ -1152,7 +1209,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                         title="Renombrar este comercio en todos los productos asociados"
                         onClick={() => handleStartRenameStore(st.name)}
                       >
-                        <Edit2 size={13} />
+                        <Edit2 size={13} aria-hidden="true" />
                         <span>Renombrar</span>
                       </button>
 
@@ -1162,7 +1219,7 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                         title="Unificar este comercio con otro existente"
                         onClick={() => handleStartMergeStores(st.name)}
                       >
-                        <GitMerge size={13} />
+                        <GitMerge size={13} aria-hidden="true" />
                         <span>Fusionar</span>
                       </button>
 
@@ -1171,8 +1228,18 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
                         className="btn btn-sm btn-ghost btn-store-expand"
                         onClick={() => toggleStoreExpand(st.name)}
                         title="Ver productos asociados a este comercio"
+                        aria-expanded={isExpanded}
+                        aria-label={
+                          isExpanded
+                            ? `Ocultar productos de ${st.name}`
+                            : `Ver ${st.productCount} productos de ${st.name}`
+                        }
                       >
-                        {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                        {isExpanded ? (
+                          <ChevronDown size={16} aria-hidden="true" />
+                        ) : (
+                          <ChevronRight size={16} aria-hidden="true" />
+                        )}
                         <span>Productos ({st.productCount})</span>
                       </button>
                     </div>
@@ -1250,64 +1317,76 @@ export const ManageView: React.FC<ManageViewProps> = React.memo(({
               <div className="modal-merge-items-select">
                 {mergeModalGroup.items.map((it) => {
                   const isSelected = mergePrimaryId === it.id;
-                  const CatIcon = getCategoryIcon(it.category);
+                  const radioId = `merge-primary-radio-${it.id}`;
                   return (
-                    <label
+                    <div
                       key={it.id}
                       className={`merge-choice-label ${isSelected ? 'selected' : ''}`}
                     >
-                      <input
-                        type="radio"
-                        name="primaryItemChoice"
-                        checked={isSelected}
-                        onChange={() => setMergePrimaryId(it.id)}
-                      />
-                      <div className="merge-choice-content">
-                        <div className="choice-top">
-                          <span className="item-sku-code tabular-nums">{it.skuCode}</span>
-                          <strong>{it.name}</strong>
-                          <span className="choice-badge-primary">
-                            {isSelected ? '✓ Conservar ID y SKU' : 'Se unificará'}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn-modal-delete-item"
-                            title="Eliminar este duplicado individualmente"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setConfirmDialog({
-                                title: 'Eliminar duplicado',
-                                message: `¿Eliminar individualmente el duplicado "${it.name}" (${it.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`,
-                                confirmLabel: 'Eliminar',
-                                isDanger: true,
-                                onConfirm: () => {
-                                  onDeleteItem(it.id);
-                                  if (mergeModalGroup.items.length <= 2) {
-                                    setMergeModalGroup(null);
-                                  } else {
-                                    const nextItems = mergeModalGroup.items.filter((x) => x.id !== it.id);
-                                    setMergeModalGroup({ ...mergeModalGroup, items: nextItems });
-                                    if (mergePrimaryId === it.id) {
-                                      setMergePrimaryId(nextItems[0]?.id || null);
-                                    }
-                                  }
-                                  setConfirmDialog(null);
-                                },
-                              });
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                      <label
+                        htmlFor={radioId}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '12px',
+                          flex: 1,
+                          minWidth: 0,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          id={radioId}
+                          type="radio"
+                          name="primaryItemChoice"
+                          checked={isSelected}
+                          onChange={() => setMergePrimaryId(it.id)}
+                        />
+                        <div className="merge-choice-content">
+                          <div className="choice-top">
+                            <span className="item-sku-code tabular-nums">{it.skuCode}</span>
+                            <strong>{it.name}</strong>
+                            <span className="choice-badge-primary">
+                              {isSelected ? '✓ Conservar ID y SKU' : 'Se unificará'}
+                            </span>
+                          </div>
+                          <div className="choice-meta tabular-nums">
+                            <span>📍 {it.location || 'General'}</span>
+                            <span>🏷️ {it.category || 'General'}</span>
+                            <span>{formatNumber(it.quantity)} un.</span>
+                            {it.unitPrice > 0 && <span>{formatMoney(it.unitPrice)}</span>}
+                          </div>
                         </div>
-                        <div className="choice-meta tabular-nums">
-                          <span>📍 {it.location || 'General'}</span>
-                          <span>🏷️ {it.category || 'General'}</span>
-                          <span>{it.quantity} un.</span>
-                          {it.unitPrice > 0 && <span>{formatMoney(it.unitPrice)}</span>}
-                        </div>
-                      </div>
-                    </label>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn-modal-delete-item"
+                        title="Eliminar este duplicado individualmente"
+                        aria-label={`Eliminar duplicado ${it.skuCode || ''} ${it.name}`.trim()}
+                        onClick={() => {
+                          setConfirmDialog({
+                            title: 'Eliminar duplicado',
+                            message: `¿Eliminar individualmente el duplicado "${it.name}" (${it.skuCode || ''})?\n\nLos #IDs de los productos restantes se moverán automáticamente para que no queden huecos.`,
+                            confirmLabel: 'Eliminar',
+                            isDanger: true,
+                            onConfirm: () => {
+                              onDeleteItem(it.id);
+                              if (mergeModalGroup.items.length <= 2) {
+                                setMergeModalGroup(null);
+                              } else {
+                                const nextItems = mergeModalGroup.items.filter((x) => x.id !== it.id);
+                                setMergeModalGroup({ ...mergeModalGroup, items: nextItems });
+                                if (mergePrimaryId === it.id) {
+                                  setMergePrimaryId(nextItems[0]?.id || null);
+                                }
+                              }
+                              setConfirmDialog(null);
+                            },
+                          });
+                        }}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </div>
                   );
                 })}
               </div>

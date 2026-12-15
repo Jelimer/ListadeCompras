@@ -42,7 +42,7 @@ import {
   normalizeStoreKey,
   formatSkuCode,
 } from '../utils/storage';
-import { formatMoney, formatNumber } from '../utils/formatters';
+import { escapeHtml, formatMoney, formatNumber } from '../utils/formatters';
 
 interface MapViewProps {
   items: ShoppingItem[];
@@ -354,7 +354,8 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
     });
 
     const originMarker = L.marker([origin.lat, origin.lng], { icon: originIcon, zIndexOffset: 250 });
-    const shortOriginName = (origin.address || 'Corrientes').split(',')[0].trim();
+    const shortOriginName = escapeHtml((origin.address || 'Corrientes').split(',')[0].trim());
+    const escapedOriginAddress = escapeHtml(origin.address || 'Corrientes, Argentina');
     originMarker.bindTooltip(`Salida · ${shortOriginName}`, {
       permanent: true,
       direction: 'bottom',
@@ -364,7 +365,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
     originMarker.bindPopup(
       `<div class="map-popup-box">
         <strong class="map-popup-title">Punto de Partida</strong>
-        <p class="map-popup-address">${origin.address || 'Corrientes, Argentina'}</p>
+        <p class="map-popup-address">${escapedOriginAddress}</p>
       </div>`
     );
     markersLayerRef.current.addLayer(originMarker);
@@ -374,6 +375,8 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
       const orderedIndex = orderedIndexMap.get(stop.storeName) ?? -1;
       const isIncluded = orderedIndex !== -1;
       const isZeroPending = stop.pendingItems.length === 0;
+      const escapedStoreName = escapeHtml(stop.storeName);
+      const escapedAddress = escapeHtml(stop.address);
 
       const stopLatLng = L.latLng(stop.lat, stop.lng);
       bounds.extend(stopLatLng);
@@ -393,9 +396,9 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
         .map(
           (it) =>
             `<div class="map-popup-item-row ${it.completed ? 'popup-item-completed' : ''}">
-              <span>${it.completed ? '✓' : '•'} ${it.name}</span>
-              <span class="tabular-nums">${formatNumber(it.quantity)} un.${
-              it.unitPrice > 0 ? ` · ${formatMoney(it.quantity * it.unitPrice)}` : ''
+              <span>${it.completed ? '✓' : '•'} ${escapeHtml(it.name)}</span>
+              <span class="tabular-nums">${escapeHtml(formatNumber(it.quantity))} un.${
+              it.unitPrice > 0 ? ` · ${escapeHtml(formatMoney(it.quantity * it.unitPrice))}` : ''
             }</span>
             </div>`
         )
@@ -413,7 +416,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
         : `${formatNumber(stop.pendingItems.length, 0)} ${stop.pendingItems.length === 1 ? 'art.' : 'arts.'}`;
 
       marker.bindTooltip(
-        `${stepPrefix}<span class="label-store-name">${stop.storeName}</span> <span class="label-item-count">· ${countText}</span>`,
+        `${stepPrefix}<span class="label-store-name">${escapedStoreName}</span> <span class="label-item-count">· ${escapeHtml(countText)}</span>`,
         {
           permanent: true,
           direction: 'top',
@@ -427,9 +430,9 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
       marker.bindPopup(`
         <div class="map-popup-box">
           <strong class="map-popup-title">${isIncluded ? `${orderedIndex + 1}. ` : ''}${
-        stop.storeName
+        escapedStoreName
       }</strong>
-          <p class="map-popup-address">${stop.address}</p>
+          <p class="map-popup-address">${escapedAddress}</p>
           <div class="map-popup-items-list">
             ${itemsListHtml || '<span>Sin productos</span>'}
           </div>
@@ -437,7 +440,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
             ${
               isZeroPending
                 ? '0 pendientes (Compra completada)'
-                : `Subtotal pendiente: ${formatMoney(stop.estimatedTotal)} (${formatNumber(stop.pendingItems.length, 0)} prod.)`
+                : `Subtotal pendiente: ${escapeHtml(formatMoney(stop.estimatedTotal))} (${escapeHtml(formatNumber(stop.pendingItems.length, 0))} prod.)`
             }
           </div>
         </div>
@@ -482,7 +485,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
       const isRealStreets = Boolean(osrmRoute && osrmRoute.coordinates.length > 1);
 
       routeCasingLayerRef.current = L.polyline(activePolylineCoords, {
-        color: theme === 'dark' ? '#020617' : '#ffffff',
+        color: theme === 'dark' ? '#070b14' : '#ffffff',
         weight: isRealStreets ? 8 : 6,
         opacity: 0.85,
         lineJoin: 'round',
@@ -490,7 +493,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
       }).addTo(mapRef.current);
 
       routeLayerRef.current = L.polyline(activePolylineCoords, {
-        color: theme === 'dark' ? '#818cf8' : '#4f46e5',
+        color: theme === 'dark' ? '#818cf8' : '#4338ca',
         weight: isRealStreets ? 5 : 4,
         opacity: 0.95,
         dashArray: isRealStreets ? undefined : '8, 8',
@@ -922,20 +925,27 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
                 type="text"
                 className="trip-inline-input"
                 placeholder="Nombre del viaje..."
+                aria-label={tripEditMode === 'create' ? 'Nombre del nuevo viaje' : 'Nuevo nombre del viaje'}
                 value={tripInputName}
                 onChange={(e) => setTripInputName(e.target.value)}
                 autoFocus
               />
-              <button type="submit" className="btn-save-edit" title="Guardar">
-                <Check size={16} />
+              <button
+                type="submit"
+                className="btn-save-edit"
+                title="Guardar nombre del viaje"
+                aria-label="Guardar nombre del viaje"
+              >
+                <Check size={16} aria-hidden="true" />
               </button>
               <button
                 type="button"
                 className="btn-cancel-edit"
-                title="Cancelar"
+                title="Cancelar edición del viaje"
+                aria-label="Cancelar edición del viaje"
                 onClick={() => setTripEditMode(null)}
               >
-                <X size={16} />
+                <X size={16} aria-hidden="true" />
               </button>
             </form>
           ) : (
@@ -1195,10 +1205,10 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
                           type="button"
                           className="btn-stop-edit"
                           title="Cambiar dirección o fijar en el mapa"
-                          aria-label={`Ubicación de ${stop.storeName}`}
+                          aria-label={`Editar ubicación de ${stop.storeName}`}
                           onClick={() => onEditStoreLocation(stop.storeName)}
                         >
-                          <MapPin size={15} />
+                          <MapPin size={15} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -1208,10 +1218,19 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
                               ? 'Mostrar productos de esta parada'
                               : 'Ocultar productos de esta parada'
                           }
+                          aria-label={
+                            areItemsCollapsed
+                              ? `Mostrar productos de ${stop.storeName}`
+                              : `Ocultar productos de ${stop.storeName}`
+                          }
                           aria-expanded={!areItemsCollapsed}
                           onClick={() => toggleStopProductList(stop.storeName)}
                         >
-                          {areItemsCollapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                          {areItemsCollapsed ? (
+                            <ChevronDown size={15} aria-hidden="true" />
+                          ) : (
+                            <ChevronUp size={15} aria-hidden="true" />
+                          )}
                         </button>
                         {isIncluded && (
                           <div className="stop-arrows-col">
@@ -1223,7 +1242,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
                               disabled={orderedIndex === 0}
                               onClick={() => handleMoveStop(orderedIndex, 'up')}
                             >
-                              <ChevronUp size={13} />
+                              <ChevronUp size={13} aria-hidden="true" />
                             </button>
                             <button
                               type="button"
@@ -1233,7 +1252,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
                               disabled={orderedIndex === routeResult.orderedStops.length - 1}
                               onClick={() => handleMoveStop(orderedIndex, 'down')}
                             >
-                              <ChevronDown size={13} />
+                              <ChevronDown size={13} aria-hidden="true" />
                             </button>
                           </div>
                         )}

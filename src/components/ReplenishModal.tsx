@@ -191,7 +191,7 @@ export const ReplenishModal: React.FC<ReplenishModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card replenish-modal-box" ref={modalCardRef}>
+      <div className="modal-card replenish-modal-box" ref={modalCardRef} tabIndex={-1}>
         <div className="modal-header">
           <div className="modal-title-wrap">
             <RotateCcw size={20} aria-hidden="true" />
@@ -272,7 +272,12 @@ export const ReplenishModal: React.FC<ReplenishModalProps> = ({
             </div>
           </div>
 
-          <div className="replenish-list" style={{ overflowX: 'auto' }}>
+          <div
+            className="replenish-list"
+            role={filteredSuggestions.length > 0 ? 'list' : undefined}
+            aria-label={filteredSuggestions.length > 0 ? 'Productos comprados disponibles para reponer' : undefined}
+            style={{ overflowX: 'auto' }}
+          >
             {suggestions.length === 0 ? (
               <div className="empty-state" style={{ padding: '28px 16px' }}>
                 <h3>No hay productos comprados</h3>
@@ -294,6 +299,7 @@ export const ReplenishModal: React.FC<ReplenishModalProps> = ({
                 return (
                   <div
                     key={item.id}
+                    role="listitem"
                     className={`replenish-row ${isSelected ? 'replenish-row-selected' : ''}`}
                   >
                     <label className="checkbox-container" style={{ gap: '10px', flex: 1, minWidth: 0 }}>
@@ -314,14 +320,14 @@ export const ReplenishModal: React.FC<ReplenishModalProps> = ({
                           }}
                         >
                           {item.skuCode && (
-                            <span className="item-sku-code">{item.skuCode}</span>
+                            <span className="item-sku-code tabular-nums">{item.skuCode}</span>
                           )}
                           <strong style={{ color: 'var(--text-main)' }}>{item.name}</strong>
-                          <span className="replenish-freq-badge">
+                          <span className="replenish-freq-badge tabular-nums">
                             {formatFrequencyLabel(purchaseCount)}
                           </span>
                         </div>
-                        <div className="replenish-meta">
+                        <div className="replenish-meta tabular-nums">
                           <span>
                             <Store size={12} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: '3px' }} />
                             {item.location || 'General'}
@@ -364,8 +370,9 @@ export const ReplenishModal: React.FC<ReplenishModalProps> = ({
           </button>
           <button
             type="button"
-            className="btn btn-sm btn-primary"
+            className="btn btn-sm btn-primary tabular-nums"
             disabled={selectedCount === 0}
+            aria-label={`Volver ${selectedCount} productos seleccionados a pendientes`}
             onClick={handleBatchReplenish}
           >
             <RotateCcw size={15} aria-hidden="true" />

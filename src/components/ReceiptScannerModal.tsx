@@ -390,9 +390,13 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
         </datalist>
 
         {/* Pestañas internas del Modal */}
-        <div className="receipt-modal-tabs">
+        <div className="receipt-modal-tabs" role="tablist" aria-label="Opciones de tickets de compra">
           <button
+            id="receipt-tab-scan"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'scan'}
+            aria-controls="receipt-panel-scan"
             className={`receipt-tab-btn ${activeTab === 'scan' ? 'active' : ''}`}
             onClick={() => setActiveTab('scan')}
           >
@@ -400,7 +404,11 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
             <span>Subir / Escanear Ticket</span>
           </button>
           <button
+            id="receipt-tab-history"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'history'}
+            aria-controls="receipt-panel-history"
             className={`receipt-tab-btn ${activeTab === 'history' ? 'active' : ''}`}
             onClick={() => setActiveTab('history')}
           >
@@ -411,7 +419,12 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
 
         <div className="modal-body receipt-modal-body">
           {activeTab === 'scan' ? (
-            <>
+            <div
+              id="receipt-panel-scan"
+              role="tabpanel"
+              aria-labelledby="receipt-tab-scan"
+              style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}
+            >
               {/* Zona de Carga de Foto del Ticket */}
               <div
                 className={`receipt-dropzone ${isProcessing ? 'is-loading' : ''}`}
@@ -426,6 +439,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                   ref={fileInputRef}
                   type="file"
                   accept="image/*"
+                  aria-label="Seleccionar archivo de imagen del ticket"
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     handleFileSelect(e.target.files?.[0]);
@@ -437,6 +451,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                   type="file"
                   accept="image/*"
                   capture="environment"
+                  aria-label="Tomar foto del ticket con la cámara"
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     handleFileSelect(e.target.files?.[0]);
@@ -615,12 +630,13 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                         </tr>
                       </thead>
                       <tbody>
-                        {lineItems.map((row) => {
+                        {lineItems.map((row, idx) => {
                           const rowSubtotal =
                             (Number(row.quantity) || 1) * (Number(row.unitPrice) || 0);
                           const linkedItem = row.matchedItemId
                             ? items.find((i) => i.id === row.matchedItemId)
                             : undefined;
+                          const rowLabel = row.name.trim() || `fila ${idx + 1}`;
 
                           return (
                             <tr key={row.id} className={!row.included ? 'audit-row-completed' : ''}>
@@ -631,7 +647,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   onChange={(e) =>
                                     handleUpdateLineItem(row.id, 'included', e.target.checked)
                                   }
-                                  aria-label={`Incluir ${row.name}`}
+                                  aria-label={`Incluir ${rowLabel}`}
                                 />
                               </td>
                               <td>
@@ -643,7 +659,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   onChange={(e) =>
                                     handleUpdateLineItem(row.id, 'matchedItemId', e.target.value)
                                   }
-                                  aria-label="Vincular con producto existente o crear nuevo"
+                                  aria-label={`Vincular ${rowLabel} con producto existente o crear nuevo`}
                                 >
                                   <option value="__new__">+ Nuevo producto (#ID)</option>
                                   {sortedCatalogItems.map((catItem) => {
@@ -664,6 +680,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                     className="receipt-row-input receipt-name-input"
                                     list="existing-product-names-list"
                                     placeholder="Escribe o corrige el nombre del producto..."
+                                    aria-label={`Nombre del producto en fila ${idx + 1}`}
                                     value={row.name}
                                     onChange={(e) =>
                                       handleUpdateLineItem(row.id, 'name', e.target.value)
@@ -716,6 +733,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   className="receipt-row-input receipt-qty-input"
                                   min="0.01"
                                   step="any"
+                                  aria-label={`Cantidad para ${rowLabel}`}
                                   value={row.quantity}
                                   onChange={(e) =>
                                     handleUpdateLineItem(row.id, 'quantity', e.target.value)
@@ -728,6 +746,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   className="receipt-row-input receipt-price-input"
                                   min="0"
                                   step="0.01"
+                                  aria-label={`Precio unitario para ${rowLabel}`}
                                   value={row.unitPrice}
                                   onChange={(e) =>
                                     handleUpdateLineItem(row.id, 'unitPrice', e.target.value)
@@ -739,6 +758,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   type="text"
                                   className="receipt-row-input receipt-cat-input"
                                   list="category-suggestions"
+                                  aria-label={`Categoría para ${rowLabel}`}
                                   value={row.category}
                                   onChange={(e) =>
                                     handleUpdateLineItem(row.id, 'category', e.target.value)
@@ -751,9 +771,10 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   type="button"
                                   className="btn-item-action btn-delete-item"
                                   title="Quitar fila"
+                                  aria-label={`Quitar ${rowLabel} del ticket`}
                                   onClick={() => handleRemoveRow(row.id)}
                                 >
-                                  <Trash2 size={15} />
+                                  <Trash2 size={15} aria-hidden="true" />
                                 </button>
                               </td>
                             </tr>
@@ -794,10 +815,15 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                   </div>
                 </form>
               )}
-            </>
+            </div>
           ) : (
             /* Pestaña 2: Historial de Tickets Procesados (Con Edición Manual de Nombres y Precios) */
-            <div className="receipt-history-list">
+            <div
+              id="receipt-panel-history"
+              role="tabpanel"
+              aria-labelledby="receipt-tab-history"
+              className="receipt-history-list"
+            >
               {receipts.length === 0 ? (
                 <div className="empty-state">
                   <Receipt size={42} className="empty-icon" aria-hidden="true" />
@@ -811,24 +837,30 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                   const isExpanded = Boolean(expandedReceiptIds[rcpt.id]);
                   const isEditingThis =
                     editingReceiptId === rcpt.id && editingReceiptDraft !== null;
+                  const storeInputId = `receipt-history-store-${rcpt.id}`;
+                  const dateInputId = `receipt-history-date-${rcpt.id}`;
 
                   return (
                     <div key={rcpt.id} className="receipt-history-card">
-                      <div
-                        className="receipt-history-header"
-                        role="button"
-                        tabIndex={0}
-                        aria-expanded={isExpanded}
-                        onClick={() => toggleReceiptExpand(rcpt.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            toggleReceiptExpand(rcpt.id);
-                          }
-                        }}
-                      >
-                        <div className="receipt-history-left">
-                          {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+                      <div className="receipt-history-header">
+                        <div
+                          className="receipt-history-left"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleReceiptExpand(rcpt.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleReceiptExpand(rcpt.id);
+                            }
+                          }}
+                        >
+                          {isExpanded ? (
+                            <ChevronDown size={18} aria-hidden="true" />
+                          ) : (
+                            <ChevronRight size={18} aria-hidden="true" />
+                          )}
                           {rcpt.imagePreview && (
                             <img
                               src={rcpt.imagePreview}
@@ -846,10 +878,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                           </div>
                         </div>
 
-                        <div
-                          className="receipt-history-right tabular-nums"
-                          onClick={(e) => e.stopPropagation()}
-                        >
+                        <div className="receipt-history-right tabular-nums">
                           <strong className="receipt-history-total">
                             {formatMoney(rcpt.total)}
                           </strong>
@@ -858,18 +887,20 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                               type="button"
                               className="btn-item-action"
                               title="Editar nombres de productos, fecha o precios de este ticket"
+                              aria-label={`Editar ticket de ${rcpt.storeName} del ${rcpt.date}`}
                               onClick={() => startEditingReceipt(rcpt)}
                             >
-                              <Edit2 size={16} />
+                              <Edit2 size={16} aria-hidden="true" />
                             </button>
                           )}
                           <button
                             type="button"
                             className="btn-item-action btn-delete-item"
                             title="Eliminar registro de ticket"
+                            aria-label={`Eliminar ticket de ${rcpt.storeName} del ${rcpt.date}`}
                             onClick={() => onDeleteReceipt(rcpt.id)}
                           >
-                            <Trash2 size={16} />
+                            <Trash2 size={16} aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -880,10 +911,12 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                             <div className="receipt-history-edit-box">
                               <div className="receipt-meta-fields" style={{ marginBottom: '10px' }}>
                                 <div className="receipt-field-group">
-                                  <label>Comercio</label>
+                                  <label htmlFor={storeInputId}>Comercio</label>
                                   <input
+                                    id={storeInputId}
                                     type="text"
                                     list="location-suggestions"
+                                    aria-label="Comercio del ticket"
                                     value={editingReceiptDraft.storeName}
                                     onChange={(e) =>
                                       setEditingReceiptDraft({
@@ -894,9 +927,11 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   />
                                 </div>
                                 <div className="receipt-field-group">
-                                  <label>Fecha de Compra</label>
+                                  <label htmlFor={dateInputId}>Fecha de Compra</label>
                                   <input
+                                    id={dateInputId}
                                     type="text"
+                                    aria-label="Fecha de compra del ticket"
                                     value={editingReceiptDraft.date}
                                     onChange={(e) =>
                                       setEditingReceiptDraft({
@@ -929,9 +964,11 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                       </td>
                                       <td>
                                         <input
+                                          id={`receipt-edit-name-${rcpt.id}-${idx}`}
                                           type="text"
                                           className="receipt-row-input"
                                           list="existing-product-names-list"
+                                          aria-label={`Nombre del producto ${idx + 1} del ticket`}
                                           value={it.name}
                                           onChange={(e) =>
                                             handleDraftItemChange(idx, 'name', e.target.value)
@@ -940,9 +977,11 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                       </td>
                                       <td>
                                         <input
+                                          id={`receipt-edit-cat-${rcpt.id}-${idx}`}
                                           type="text"
                                           className="receipt-row-input receipt-cat-input"
                                           list="category-suggestions"
+                                          aria-label={`Categoría del producto ${idx + 1} del ticket`}
                                           value={it.category}
                                           onChange={(e) =>
                                             handleDraftItemChange(idx, 'category', e.target.value)
@@ -951,9 +990,11 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                       </td>
                                       <td className="num-col">
                                         <input
+                                          id={`receipt-edit-qty-${rcpt.id}-${idx}`}
                                           type="number"
                                           step="any"
                                           className="receipt-row-input receipt-qty-input"
+                                          aria-label={`Cantidad del producto ${idx + 1} del ticket`}
                                           value={it.quantity}
                                           onChange={(e) =>
                                             handleDraftItemChange(idx, 'quantity', e.target.value)
@@ -962,9 +1003,11 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                       </td>
                                       <td className="num-col">
                                         <input
+                                          id={`receipt-edit-price-${rcpt.id}-${idx}`}
                                           type="number"
                                           step="0.01"
                                           className="receipt-row-input receipt-price-input"
+                                          aria-label={`Precio unitario del producto ${idx + 1} del ticket`}
                                           value={it.unitPrice}
                                           onChange={(e) =>
                                             handleDraftItemChange(idx, 'unitPrice', e.target.value)
@@ -1002,7 +1045,7 @@ export const ReceiptScannerModal: React.FC<ReceiptScannerModalProps> = ({
                                   className="btn btn-sm btn-primary"
                                   onClick={saveEditingReceipt}
                                 >
-                                  <Check size={14} /> Guardar Cambios
+                                  <Check size={14} aria-hidden="true" /> Guardar Cambios
                                 </button>
                               </div>
                             </div>

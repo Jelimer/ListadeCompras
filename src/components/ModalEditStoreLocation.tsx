@@ -12,6 +12,7 @@ import {
   normalizeStoreKey,
 } from '../utils/storage';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
+import { escapeHtml } from '../utils/formatters';
 
 interface ModalEditStoreLocationProps {
   storeName: string | null;
@@ -130,15 +131,16 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
     };
 
     const placeOrMoveMarker = (lat: number, lng: number, label: string) => {
+      const safeLabel = escapeHtml(label);
       if (markerRef.current) {
         markerRef.current.setLatLng([lat, lng]);
-        markerRef.current.setTooltipContent(label);
+        markerRef.current.setTooltipContent(safeLabel);
       } else {
         const m = L.marker([lat, lng], {
           icon: pinIcon,
           draggable: true,
         })
-          .bindTooltip(label, {
+          .bindTooltip(safeLabel, {
             permanent: true,
             direction: 'top',
             offset: [0, -24],
@@ -234,15 +236,16 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
         iconAnchor: [14, 26],
       });
 
+      const safeStoreLabel = escapeHtml(storeName);
       if (markerRef.current) {
         markerRef.current.setLatLng([savedCoord.lat, savedCoord.lng]);
-        markerRef.current.setTooltipContent(storeName);
+        markerRef.current.setTooltipContent(safeStoreLabel);
       } else {
         const m = L.marker([savedCoord.lat, savedCoord.lng], {
           icon: pinIcon,
           draggable: true,
         })
-          .bindTooltip(storeName, {
+          .bindTooltip(safeStoreLabel, {
             permanent: true,
             direction: 'top',
             offset: [0, -24],
@@ -349,7 +352,7 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card modal-card-store-location" ref={modalCardRef}>
+      <div className="modal-card modal-card-store-location" ref={modalCardRef} tabIndex={-1}>
         <div className="modal-header">
           <div className="modal-title-wrap">
             <MapPin size={20} aria-hidden="true" />
@@ -405,6 +408,7 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
                     rel="noopener noreferrer"
                     className="modal-gmaps-link"
                     title="Verificar punto en Google Maps"
+                    aria-label={`Ver ubicación de ${storeName} en Google Maps`}
                   >
                     <ExternalLink size={12} aria-hidden="true" />
                     <span>Ver en Google Maps</span>

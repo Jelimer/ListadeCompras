@@ -127,7 +127,7 @@ export const PriceHistoryModal: React.FC<PriceHistoryModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card price-history-modal-box" ref={modalCardRef}>
+      <div className="modal-card price-history-modal-box" ref={modalCardRef} tabIndex={-1}>
         <div className="modal-header">
           <div className="modal-title-wrap">
             <TrendingUp size={20} aria-hidden="true" />
@@ -183,7 +183,7 @@ export const PriceHistoryModal: React.FC<PriceHistoryModalProps> = ({
             </span>
           </div>
 
-          <div className="price-summary-grid">
+          <div className="price-summary-grid" role="region" aria-label="Resumen histórico de precios">
             <div className="price-summary-card">
               <span className="ledger-metric-label">Precio actual</span>
               <strong className="tabular-nums" style={{ fontSize: '1.1rem' }}>
@@ -207,7 +207,7 @@ export const PriceHistoryModal: React.FC<PriceHistoryModalProps> = ({
               <strong className="tabular-nums" style={{ fontSize: '1.1rem' }}>
                 {averagePrice !== null ? formatMoney(averagePrice) : 'Sin registros'}
               </strong>
-              <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              <span className="tabular-nums" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
                 {trend.entriesCount === 1
                   ? '1 compra registrada'
                   : `${trend.entriesCount} compras registradas`}

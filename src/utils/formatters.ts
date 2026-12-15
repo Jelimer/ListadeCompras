@@ -76,16 +76,40 @@ export function parseLocaleNumber(raw: string | number | undefined | null): numb
       str = str.replace(/,/g, '');
     }
   } else if (hasComma) {
-    // Formato 1250,50 -> cambiar coma por punto
-    str = str.replace(',', '.');
+    // Si tiene múltiples comas de miles (ej: 1,250,000), quitarlas; si no, coma decimal (1250,50 -> 1250.50)
+    const commaParts = str.split(',');
+    if (commaParts.length > 2 && commaParts.slice(1).every((p) => /^\d{3}$/.test(p))) {
+      str = commaParts.join('');
+    } else {
+      str = str.replace(',', '.');
+    }
   } else if (hasDot) {
-    // Si tiene múltiples puntos (ej: 1.000.000) o exactamente 3 dígitos tras el punto en enteros grandes
+    // Si tiene múltiples puntos (ej: 1.000.000) o exactamente 3 dígitos tras el punto en enteros grandes (ej: 1.500, 10.000)
     const parts = str.split('.');
-    if (parts.length > 2) {
+    if (
+      parts.length > 2 ||
+      (parts.length === 2 && /^-?[1-9]\d{0,2}$/.test(parts[0]) && /^\d{3}$/.test(parts[1]))
+    ) {
       str = parts.join('');
     }
   }
 
   const parsed = parseFloat(str);
   return isNaN(parsed) || !isFinite(parsed) ? 0 : parsed;
+}
+
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
+/**
+ * Escapa caracteres especiales HTML (&, <, >, ", ') para interpolaciones seguras en plantillas HTML
+ */
+export function escapeHtml(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value).replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch] || ch);
 }

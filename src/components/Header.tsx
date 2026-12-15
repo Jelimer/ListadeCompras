@@ -52,7 +52,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 role="status"
                 aria-live="polite"
               >
-                <span className="badge-dot"></span>
+                <span className="badge-dot" aria-hidden="true"></span>
                 <span className="badge-text">{isOnline ? 'En línea' : 'Sin conexión'}</span>
               </div>
             </div>
@@ -90,7 +90,11 @@ export const Header: React.FC<HeaderProps> = React.memo(({
           id="scanReceiptButton"
           className="btn-scan-ticket-header"
           type="button"
-          aria-label="Subir foto de ticket o ver compras procesadas"
+          aria-label={
+            receiptsCount > 0
+              ? `Subir foto de ticket o ver ${receiptsCount} compras procesadas`
+              : 'Subir foto de ticket o ver compras procesadas'
+          }
           title="Subir foto del ticket para procesar la compra hecha y sus precios"
           onClick={onOpenReceiptScanner}
         >
@@ -160,7 +164,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             type="button"
             aria-label={theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
             aria-pressed={theme === 'dark'}
-            title="Cambiar Tema"
+            title={theme === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
             onClick={onToggleTheme}
           >
             {theme === 'dark' ? (

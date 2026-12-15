@@ -49,7 +49,7 @@ import {
 import { ShoppingItem, FinancialMetrics, PurchaseReceipt } from '../types';
 import { calculateDetailedAnalytics } from '../utils/analytics';
 import { computePriceTrend } from '../utils/priceInsights';
-import { formatMoney, formatNumber, parseLocaleNumber } from '../utils/formatters';
+import { escapeHtml, formatMoney, formatNumber, parseLocaleNumber } from '../utils/formatters';
 
 interface StatsViewProps {
   items: ShoppingItem[];
@@ -114,15 +114,12 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
 
   const paretoChartRef = useRef<HTMLDivElement | null>(null);
   const paretoChartInstance = useRef<EChartsType | null>(null);
-  const paretoThemeRef = useRef<'light' | 'dark'>(theme);
 
   const efficiencyChartRef = useRef<HTMLDivElement | null>(null);
   const efficiencyChartInstance = useRef<EChartsType | null>(null);
-  const efficiencyThemeRef = useRef<'light' | 'dark'>(theme);
 
   const ticketHistoryChartRef = useRef<HTMLDivElement | null>(null);
   const ticketHistoryChartInstance = useRef<EChartsType | null>(null);
-  const ticketHistoryThemeRef = useRef<'light' | 'dark'>(theme);
 
   const analytics = useMemo(
     () => calculateDetailedAnalytics(items, budget, receipts),
@@ -197,7 +194,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
         textStyle: { color: textColor },
         formatter: (params: any) => {
           if (!Array.isArray(params) || params.length === 0) return '';
-          const groupName = params[0].axisValueLabel;
+          const groupName = escapeHtml(params[0].axisValueLabel);
           let totalVal = 0;
           const lines = params.map((p: any) => {
             const val = Number(p.value) || 0;
@@ -207,8 +204,8 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                 ? formatMoney(val)
                 : `${formatNumber(val)}${unitSuffix}`;
             return `<div style="display:flex;justify-content:space-between;gap:14px;margin-top:4px;">
-              <span>${p.marker} ${p.seriesName}</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatted}</strong>
+              <span>${p.marker} ${escapeHtml(p.seriesName)}</span>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatted)}</strong>
             </div>`;
           });
           const totalFormatted =
@@ -220,7 +217,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
             ${lines.join('')}
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:6px;padding-top:4px;border-top:1px dashed rgba(148,163,184,0.3);">
               <span>Total</span>
-              <strong style="font-variant-numeric:tabular-nums;">${totalFormatted}</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(totalFormatted)}</strong>
             </div>
           </div>`;
         },
@@ -270,7 +267,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           barMaxWidth: 44,
           emphasis: { focus: 'series' },
           itemStyle: {
-            color: isDark ? '#3b82f6' : '#1d4ed8',
+            color: isDark ? '#818cf8' : '#4338ca',
             borderRadius: [0, 0, 0, 0],
           },
           data: pendingSeriesData,
@@ -282,7 +279,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           barMaxWidth: 44,
           emphasis: { focus: 'series' },
           itemStyle: {
-            color: isDark ? '#10b981' : '#047857',
+            color: isDark ? '#34d399' : '#047857',
             borderRadius: [4, 4, 0, 0],
           },
           data: spentSeriesData,
@@ -331,12 +328,12 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
       donutData.push({
         value: analytics.totalSpent,
         name: 'Gastado Real ($)',
-        itemStyle: { color: isDark ? '#10b981' : '#047857' },
+        itemStyle: { color: isDark ? '#34d399' : '#047857' },
       });
       donutData.push({
         value: analytics.totalPending,
         name: 'Pendiente ($)',
-        itemStyle: { color: isDark ? '#3b82f6' : '#1d4ed8' },
+        itemStyle: { color: isDark ? '#818cf8' : '#4338ca' },
       });
       if (analytics.budget > analytics.totalOverall) {
         donutData.push({
@@ -349,12 +346,12 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
       donutData.push({
         value: analytics.completedProducts,
         name: 'Comprados (#ID)',
-        itemStyle: { color: isDark ? '#10b981' : '#047857' },
+        itemStyle: { color: isDark ? '#34d399' : '#047857' },
       });
       donutData.push({
         value: analytics.pendingProducts,
         name: 'Pendientes (#ID)',
-        itemStyle: { color: isDark ? '#3b82f6' : '#1d4ed8' },
+        itemStyle: { color: isDark ? '#818cf8' : '#4338ca' },
       });
     }
 
@@ -368,7 +365,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
         formatter: (p: any) => {
           const isMoney = String(p.name).includes('$');
           const valStr = isMoney ? formatMoney(p.value) : `${formatNumber(p.value, 0)} art.`;
-          return `<strong>${p.name}</strong><br/><span style="font-family:'JetBrains Mono',monospace;">${valStr} (${formatNumber(p.percent, 1)}%)</span>`;
+          return `<strong>${escapeHtml(p.name)}</strong><br/><span style="font-family:'JetBrains Mono',monospace;">${escapeHtml(valStr)} (${escapeHtml(formatNumber(p.percent, 1))}%)</span>`;
         },
       },
       legend: {
@@ -384,7 +381,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           avoidLabelOverlap: true,
           itemStyle: {
             borderRadius: 4,
-            borderColor: isDark ? '#111827' : '#ffffff',
+            borderColor: isDark ? '#0f172a' : '#ffffff',
             borderWidth: 2,
           },
           label: {
@@ -411,21 +408,20 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
   useEffect(() => {
     if (!paretoChartRef.current) return;
 
-    if (!paretoChartInstance.current || paretoThemeRef.current !== theme) {
-      if (paretoChartInstance.current) {
-        paretoChartInstance.current.dispose();
-      }
-      paretoChartInstance.current = init(
-        paretoChartRef.current,
-        theme === 'dark' ? 'dark' : undefined
-      );
-      paretoThemeRef.current = theme;
+    if (!paretoChartInstance.current) {
+      paretoChartInstance.current = init(paretoChartRef.current);
     }
 
     const isDark = theme === 'dark';
     const textColor = isDark ? '#f8fafc' : '#0f172a';
-    const mutedColor = isDark ? '#94a3b8' : '#64748b';
+    const mutedColor = isDark ? '#94a3b8' : '#475569';
     const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const tooltipBg = isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? '#334155' : '#cbd5e1';
+    const indigoColor = isDark ? '#818cf8' : '#4338ca';
+    const cyanColor = isDark ? '#22d3ee' : '#0e7490';
+    const amberColor = isDark ? '#fbbf24' : '#b45309';
+    const dangerColor = isDark ? '#f87171' : '#b91c1c';
 
     const paretoData =
       paretoGroupBy === 'store' ? analytics.paretoStores : analytics.paretoCategories;
@@ -453,13 +449,9 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
       itemStyle: {
         color:
           d.paretoClass === 'A'
-            ? isDark
-              ? '#3b82f6'
-              : '#1d4ed8'
+            ? indigoColor
             : d.paretoClass === 'B'
-            ? isDark
-              ? '#38bdf8'
-              : '#0284c7'
+            ? cyanColor
             : isDark
             ? '#64748b'
             : '#94a3b8',
@@ -474,37 +466,46 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'cross' },
+        backgroundColor: tooltipBg,
+        borderColor: tooltipBorder,
+        textStyle: { color: textColor },
         formatter: (params: any) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const idx = params[0].dataIndex;
           const node = paretoData[idx];
           if (!node) return '';
+          const safeName = escapeHtml(node.name);
+          const safeClass = escapeHtml(node.paretoClass);
           return `<div style="min-width:195px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:800;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.3);padding-bottom:4px;">
-              <span>${node.name}</span>
+              <span>${safeName}</span>
               <span style="font-size:11px;padding:1px 6px;border-radius:4px;background:${
                 node.paretoClass === 'A'
-                  ? 'rgba(29,78,216,0.2)'
+                  ? isDark
+                    ? 'rgba(129,140,248,0.22)'
+                    : 'rgba(67,56,202,0.14)'
                   : node.paretoClass === 'B'
-                  ? 'rgba(2,132,199,0.2)'
+                  ? isDark
+                    ? 'rgba(34,211,238,0.2)'
+                    : 'rgba(14,116,144,0.14)'
                   : 'rgba(100,116,139,0.2)'
-              };">Clase ${node.paretoClass}</span>
+              };">Clase ${safeClass}</span>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Monto Total:</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatMoney(node.totalAmount)}</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatMoney(node.totalAmount))}</strong>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Peso Individual:</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatNumber(node.sharePercent, 1)}%</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatNumber(node.sharePercent, 1))}%</strong>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>% Acumulado Pareto:</span>
-              <strong style="color:#d97706;font-variant-numeric:tabular-nums;">${formatNumber(node.cumulativePercent, 1)}%</strong>
+              <strong style="color:${amberColor};font-variant-numeric:tabular-nums;">${escapeHtml(formatNumber(node.cumulativePercent, 1))}%</strong>
             </div>
-            <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;font-size:11.5px;color:#94a3b8;">
+            <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;font-size:11.5px;color:${mutedColor};">
               <span>Artículos:</span>
-              <span>${formatNumber(node.productCount, 0)} prod.</span>
+              <span>${escapeHtml(formatNumber(node.productCount, 0))} prod.</span>
             </div>
           </div>`;
         },
@@ -555,7 +556,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           axisLine: { lineStyle: { color: gridColor } },
           splitLine: { show: false },
           axisLabel: {
-            color: '#d97706',
+            color: amberColor,
             fontFamily: "'JetBrains Mono', monospace",
             fontSize: 10.5,
             formatter: (val: number) => `${val}%`,
@@ -577,8 +578,8 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           smooth: true,
           symbol: 'circle',
           symbolSize: 7,
-          lineStyle: { color: '#d97706', width: 3 },
-          itemStyle: { color: '#d97706' },
+          lineStyle: { color: amberColor, width: 3 },
+          itemStyle: { color: amberColor },
           data: cumLineValues,
         },
         {
@@ -586,8 +587,8 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           type: 'line',
           yAxisIndex: 1,
           symbol: 'none',
-          lineStyle: { color: '#dc2626', width: 1.5, type: 'dashed' },
-          itemStyle: { color: '#dc2626' },
+          lineStyle: { color: dangerColor, width: 1.5, type: 'dashed' },
+          itemStyle: { color: dangerColor },
           data: cutoff80Line,
         },
       ],
@@ -600,21 +601,19 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
   useEffect(() => {
     if (!efficiencyChartRef.current) return;
 
-    if (!efficiencyChartInstance.current || efficiencyThemeRef.current !== theme) {
-      if (efficiencyChartInstance.current) {
-        efficiencyChartInstance.current.dispose();
-      }
-      efficiencyChartInstance.current = init(
-        efficiencyChartRef.current,
-        theme === 'dark' ? 'dark' : undefined
-      );
-      efficiencyThemeRef.current = theme;
+    if (!efficiencyChartInstance.current) {
+      efficiencyChartInstance.current = init(efficiencyChartRef.current);
     }
 
     const isDark = theme === 'dark';
     const textColor = isDark ? '#f8fafc' : '#0f172a';
-    const mutedColor = isDark ? '#94a3b8' : '#64748b';
+    const mutedColor = isDark ? '#94a3b8' : '#475569';
     const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const tooltipBg = isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? '#334155' : '#cbd5e1';
+    const indigoColor = isDark ? '#818cf8' : '#4338ca';
+    const cyanColor = isDark ? '#22d3ee' : '#0e7490';
+    const emeraldColor = isDark ? '#34d399' : '#047857';
 
     const matrix = analytics.storeEfficiencyMatrix;
 
@@ -644,6 +643,9 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
+        backgroundColor: tooltipBg,
+        borderColor: tooltipBorder,
+        textStyle: { color: textColor },
         formatter: (params: any) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const idx = params[0].dataIndex;
@@ -651,23 +653,23 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           if (!st) return '';
           return `<div style="min-width:205px;">
             <div style="font-weight:800;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.3);padding-bottom:4px;">
-              ${st.name} (Clase ${st.paretoClass})
+              ${escapeHtml(st.name)} (Clase ${escapeHtml(st.paretoClass)})
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Costo Prom. / Producto:</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatMoney(st.avgCostPerProduct)}</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatMoney(st.avgCostPerProduct))}</strong>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Costo Prom. / Unidad:</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatMoney(st.avgCostPerUnit)}</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatMoney(st.avgCostPerUnit))}</strong>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Cantidad de #IDs:</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatNumber(st.productCount, 0)} prod. (${formatNumber(st.totalUnits)} un.)</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatNumber(st.productCount, 0))} prod. (${escapeHtml(formatNumber(st.totalUnits))} un.)</strong>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Presupuesto Total Local:</span>
-              <strong style="color:#3b82f6;font-variant-numeric:tabular-nums;">${formatMoney(st.totalAmount)} (${formatNumber(st.shareOfTotalSpend, 1)}%)</strong>
+              <strong style="color:${indigoColor};font-variant-numeric:tabular-nums;">${escapeHtml(formatMoney(st.totalAmount))} (${escapeHtml(formatNumber(st.shareOfTotalSpend, 1))}%)</strong>
             </div>
           </div>`;
         },
@@ -716,7 +718,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           axisLine: { lineStyle: { color: gridColor } },
           splitLine: { show: false },
           axisLabel: {
-            color: isDark ? '#34d399' : '#047857',
+            color: emeraldColor,
             fontFamily: "'JetBrains Mono', monospace",
             fontSize: 10.5,
             formatter: (val: number) => `${formatNumber(val, 0)}`,
@@ -730,7 +732,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           yAxisIndex: 0,
           barMaxWidth: 36,
           itemStyle: {
-            color: isDark ? '#38bdf8' : '#0284c7',
+            color: cyanColor,
             borderRadius: [4, 4, 0, 0],
           },
           data: avgCostData,
@@ -742,8 +744,8 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           smooth: true,
           symbol: 'diamond',
           symbolSize: 8,
-          lineStyle: { color: isDark ? '#34d399' : '#047857', width: 2.5 },
-          itemStyle: { color: isDark ? '#34d399' : '#047857' },
+          lineStyle: { color: emeraldColor, width: 2.5 },
+          itemStyle: { color: emeraldColor },
           data: itemCountData,
         },
       ],
@@ -756,21 +758,18 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
   useEffect(() => {
     if (!ticketHistoryChartRef.current) return;
 
-    if (!ticketHistoryChartInstance.current || ticketHistoryThemeRef.current !== theme) {
-      if (ticketHistoryChartInstance.current) {
-        ticketHistoryChartInstance.current.dispose();
-      }
-      ticketHistoryChartInstance.current = init(
-        ticketHistoryChartRef.current,
-        theme === 'dark' ? 'dark' : undefined
-      );
-      ticketHistoryThemeRef.current = theme;
+    if (!ticketHistoryChartInstance.current) {
+      ticketHistoryChartInstance.current = init(ticketHistoryChartRef.current);
     }
 
     const isDark = theme === 'dark';
     const textColor = isDark ? '#f8fafc' : '#0f172a';
-    const mutedColor = isDark ? '#94a3b8' : '#64748b';
+    const mutedColor = isDark ? '#94a3b8' : '#475569';
     const gridColor = isDark ? '#334155' : '#e2e8f0';
+    const tooltipBg = isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)';
+    const tooltipBorder = isDark ? '#334155' : '#cbd5e1';
+    const indigoColor = isDark ? '#818cf8' : '#4338ca';
+    const emeraldColor = isDark ? '#34d399' : '#047857';
 
     const series = analytics.ticketHistorySeries;
 
@@ -800,32 +799,36 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
+        backgroundColor: tooltipBg,
+        borderColor: tooltipBorder,
+        textStyle: { color: textColor },
         formatter: (params: any) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const idx = params[0].dataIndex;
           const pt = series[idx];
           if (!pt) return '';
           const avgPerItem = pt.itemCount > 0 ? pt.totalAmount / pt.itemCount : 0;
+          const escapedStores = pt.stores.slice(0, 4).map((s) => escapeHtml(s)).join(', ');
           return `<div style="min-width:195px;">
             <div style="font-weight:800;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.3);padding-bottom:4px;">
-              Jornada: ${pt.date}
+              Jornada: ${escapeHtml(pt.date)}
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Gasto Ejecutado:</span>
-              <strong style="color:#10b981;font-variant-numeric:tabular-nums;">${formatMoney(pt.totalAmount)}</strong>
+              <strong style="color:${emeraldColor};font-variant-numeric:tabular-nums;">${escapeHtml(formatMoney(pt.totalAmount))}</strong>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Productos Comprados:</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatNumber(pt.itemCount, 0)} prod. (${formatNumber(pt.unitCount)} un.)</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatNumber(pt.itemCount, 0))} prod. (${escapeHtml(formatNumber(pt.unitCount))} un.)</strong>
             </div>
             <div style="display:flex;justify-content:space-between;gap:14px;margin-top:3px;">
               <span>Prom. por Producto:</span>
-              <strong style="font-variant-numeric:tabular-nums;">${formatMoney(avgPerItem)}</strong>
+              <strong style="font-variant-numeric:tabular-nums;">${escapeHtml(formatMoney(avgPerItem))}</strong>
             </div>
             ${
               pt.stores.length > 0
-                ? `<div style="margin-top:5px;padding-top:4px;border-top:1px dashed rgba(148,163,184,0.3);font-size:11px;color:#94a3b8;">
-                    Comercios: ${pt.stores.slice(0, 4).join(', ')}
+                ? `<div style="margin-top:5px;padding-top:4px;border-top:1px dashed rgba(148,163,184,0.3);font-size:11px;color:${mutedColor};">
+                    Comercios: ${escapedStores}
                   </div>`
                 : ''
             }
@@ -874,7 +877,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           axisLine: { lineStyle: { color: gridColor } },
           splitLine: { show: false },
           axisLabel: {
-            color: isDark ? '#60a5fa' : '#1d4ed8',
+            color: indigoColor,
             fontFamily: "'JetBrains Mono', monospace",
             fontSize: 10.5,
             formatter: (val: number) => `${formatNumber(val, 0)}`,
@@ -888,7 +891,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           yAxisIndex: 0,
           barMaxWidth: 38,
           itemStyle: {
-            color: isDark ? '#10b981' : '#047857',
+            color: emeraldColor,
             borderRadius: [4, 4, 0, 0],
           },
           data: amounts,
@@ -900,8 +903,8 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
           smooth: true,
           symbol: 'circle',
           symbolSize: 7,
-          lineStyle: { color: isDark ? '#60a5fa' : '#1d4ed8', width: 2.5 },
-          itemStyle: { color: isDark ? '#60a5fa' : '#1d4ed8' },
+          lineStyle: { color: indigoColor, width: 2.5 },
+          itemStyle: { color: indigoColor },
           data: itemsCounts,
         },
       ],
@@ -1082,10 +1085,16 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                 placeholder="0,00"
                 aria-label="Presupuesto disponible"
                 value={budgetText}
-                onFocus={() => setIsEditingBudget(true)}
+                onFocus={() => {
+                  setIsEditingBudget(true);
+                  setBudgetText(budget > 0 ? String(budget).replace('.', ',') : '');
+                }}
                 onBlur={() => {
                   setIsEditingBudget(false);
                   const parsed = parseLocaleNumber(budgetText);
+                  if (parsed !== budget) {
+                    onBudgetChange(parsed);
+                  }
                   setBudgetText(parsed > 0 ? formatNumber(parsed, 2) : '');
                 }}
                 onChange={(e) => {
@@ -1624,20 +1633,20 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
         {/* FILA 5: MATRIZ COMPLETA DE EFICIENCIA Y DESGLOSE FINANCIERO POR COMERCIO (PLEGABLE) */}
         {analytics.storeEfficiencyMatrix.length > 0 && (
           <div className="stat-card kpi-collapsible-table-card">
-            <div
-              className="kpi-section-collapse-header"
-              role="button"
-              tabIndex={0}
-              aria-expanded={!isStoreTableCollapsed}
-              onClick={() => setIsStoreTableCollapsed((prev) => !prev)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setIsStoreTableCollapsed((prev) => !prev);
-                }
-              }}
-            >
-              <div className="kpi-collapse-title-wrap">
+            <div className="kpi-section-collapse-header">
+              <div
+                className="kpi-collapse-title-wrap"
+                role="button"
+                tabIndex={0}
+                aria-expanded={!isStoreTableCollapsed}
+                onClick={() => setIsStoreTableCollapsed((prev) => !prev)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setIsStoreTableCollapsed((prev) => !prev);
+                  }
+                }}
+              >
                 {isStoreTableCollapsed ? (
                   <ChevronRight size={18} aria-hidden="true" />
                 ) : (
@@ -1649,9 +1658,19 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                   {formatNumber(analytics.storeEfficiencyMatrix.length, 0)})
                 </h3>
               </div>
-              <span className="btn-collapse-section-inline">
+              <button
+                type="button"
+                className="btn-collapse-section-inline"
+                aria-expanded={!isStoreTableCollapsed}
+                aria-label={
+                  isStoreTableCollapsed
+                    ? 'Expandir matriz ejecutiva de eficiencia por local'
+                    : 'Contraer matriz ejecutiva de eficiencia por local'
+                }
+                onClick={() => setIsStoreTableCollapsed((prev) => !prev)}
+              >
                 {isStoreTableCollapsed ? 'Expandir' : 'Contraer'}
-              </span>
+              </button>
             </div>
 
             {!isStoreTableCollapsed && (
@@ -1715,20 +1734,20 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
 
         {/* FILA 6: TICKETS PROCESADOS Y SEGUIMIENTO DE COMPRAS REALIZADAS (PLEGABLE) */}
         <div className="stat-card kpi-collapsible-table-card">
-          <div
-            className="kpi-section-collapse-header"
-            role="button"
-            tabIndex={0}
-            aria-expanded={!isReceiptsSectionCollapsed}
-            onClick={() => setIsReceiptsSectionCollapsed((prev) => !prev)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setIsReceiptsSectionCollapsed((prev) => !prev);
-              }
-            }}
-          >
-            <div className="kpi-collapse-title-wrap">
+          <div className="kpi-section-collapse-header">
+            <div
+              className="kpi-collapse-title-wrap"
+              role="button"
+              tabIndex={0}
+              aria-expanded={!isReceiptsSectionCollapsed}
+              onClick={() => setIsReceiptsSectionCollapsed((prev) => !prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsReceiptsSectionCollapsed((prev) => !prev);
+                }
+              }}
+            >
               {isReceiptsSectionCollapsed ? (
                 <ChevronRight size={18} aria-hidden="true" />
               ) : (
@@ -1740,7 +1759,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
               </h3>
             </div>
 
-            <div className="kpi-table-Controls" onClick={(e) => e.stopPropagation()}>
+            <div className="kpi-table-Controls">
               {onOpenReceiptScanner && (
                 <button
                   type="button"
@@ -1754,6 +1773,12 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
               <button
                 type="button"
                 className="btn-collapse-section-inline"
+                aria-expanded={!isReceiptsSectionCollapsed}
+                aria-label={
+                  isReceiptsSectionCollapsed
+                    ? 'Expandir seguimiento de tickets de compra procesados'
+                    : 'Contraer seguimiento de tickets de compra procesados'
+                }
                 onClick={() => setIsReceiptsSectionCollapsed((prev) => !prev)}
               >
                 {isReceiptsSectionCollapsed ? 'Expandir' : 'Contraer'}
@@ -1779,21 +1804,25 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                       const isExpanded = Boolean(expandedReceiptIds[rcpt.id]);
                       return (
                         <div key={rcpt.id} className="receipt-history-card">
-                          <div
-                            className="receipt-history-header"
-                            role="button"
-                            tabIndex={0}
-                            aria-expanded={isExpanded}
-                            onClick={() => toggleReceiptExpand(rcpt.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                toggleReceiptExpand(rcpt.id);
-                              }
-                            }}
-                          >
-                            <div className="receipt-history-left">
-                              {isExpanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+                          <div className="receipt-history-header">
+                            <div
+                              className="receipt-history-left"
+                              role="button"
+                              tabIndex={0}
+                              aria-expanded={isExpanded}
+                              onClick={() => toggleReceiptExpand(rcpt.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  toggleReceiptExpand(rcpt.id);
+                                }
+                              }}
+                            >
+                              {isExpanded ? (
+                                <ChevronDown size={18} aria-hidden="true" />
+                              ) : (
+                                <ChevronRight size={18} aria-hidden="true" />
+                              )}
                               {rcpt.imagePreview && (
                                 <img
                                   src={rcpt.imagePreview}
@@ -1811,10 +1840,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                               </div>
                             </div>
 
-                            <div
-                              className="receipt-history-right tabular-nums"
-                              onClick={(e) => e.stopPropagation()}
-                            >
+                            <div className="receipt-history-right tabular-nums">
                               <strong className="receipt-history-total">
                                 {formatMoney(rcpt.total)}
                               </strong>
@@ -1823,9 +1849,10 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                                   type="button"
                                   className="btn-item-action btn-delete-item"
                                   title="Eliminar registro de ticket"
+                                  aria-label={`Eliminar ticket de ${rcpt.storeName} del ${rcpt.date}`}
                                   onClick={() => onDeleteReceipt(rcpt.id)}
                                 >
-                                  <Trash2 size={16} />
+                                  <Trash2 size={16} aria-hidden="true" />
                                 </button>
                               )}
                             </div>
@@ -1877,20 +1904,20 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
 
         {/* FILA 7: RANKING Y AUDITORÍA DE PRODUCTOS CONTABILIZADOS POR #ID (PLEGABLE) */}
         <div className="stat-card kpi-collapsible-table-card">
-          <div
-            className="kpi-section-collapse-header"
-            role="button"
-            tabIndex={0}
-            aria-expanded={!isRankingCollapsed}
-            onClick={() => setIsRankingCollapsed((prev) => !prev)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setIsRankingCollapsed((prev) => !prev);
-              }
-            }}
-          >
-            <div className="kpi-collapse-title-wrap">
+          <div className="kpi-section-collapse-header">
+            <div
+              className="kpi-collapse-title-wrap"
+              role="button"
+              tabIndex={0}
+              aria-expanded={!isRankingCollapsed}
+              onClick={() => setIsRankingCollapsed((prev) => !prev)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setIsRankingCollapsed((prev) => !prev);
+                }
+              }}
+            >
               {isRankingCollapsed ? (
                 <ChevronRight size={18} aria-hidden="true" />
               ) : (
@@ -1902,7 +1929,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
               </h3>
             </div>
 
-            <div className="kpi-table-Controls" onClick={(e) => e.stopPropagation()}>
+            <div className="kpi-table-Controls">
               <div className="segmented-control" role="group" aria-label="Filtrar productos en tabla">
                 <button
                   type="button"
@@ -1931,6 +1958,7 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                 type="button"
                 className="btn-collapse-section-inline"
                 title="Alternar orden entre Mayor Costo ($) y Código Secuencial (#001)"
+                aria-label="Alternar orden entre mayor costo y código secuencial"
                 onClick={() =>
                   setRankingSort((prev) => (prev === 'cost_desc' ? 'sku_asc' : 'cost_desc'))
                 }
@@ -1942,6 +1970,12 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
               <button
                 type="button"
                 className="btn-collapse-section-inline"
+                aria-expanded={!isRankingCollapsed}
+                aria-label={
+                  isRankingCollapsed
+                    ? 'Expandir tabla de top productos y contabilidad por ID'
+                    : 'Contraer tabla de top productos y contabilidad por ID'
+                }
                 onClick={() => setIsRankingCollapsed((prev) => !prev)}
               >
                 {isRankingCollapsed ? 'Expandir' : 'Contraer'}
@@ -2078,9 +2112,10 @@ export const StatsView: React.FC<StatsViewProps> = React.memo(({
                                   prod.completed ? 'is-completed-reset' : ''
                                 }`}
                                 title={`Resetear ${prod.skuCode} ${prod.name} a pendiente (conservando el producto)`}
+                                aria-label={`Resetear ${prod.skuCode} ${prod.name} a pendiente`}
                                 onClick={() => onResetItem(prod.id)}
                               >
-                                <RotateCcw size={14} />
+                                <RotateCcw size={14} aria-hidden="true" />
                               </button>
                             )}
                           </td>

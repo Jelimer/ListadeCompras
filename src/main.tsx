@@ -43,12 +43,21 @@ class RootErrorBoundary extends React.Component<
             padding: '24px',
             borderRadius: '16px',
             background: '#ffffff',
-            border: '1px solid #e2e8f0',
+            border: '1px solid #cbd5e1',
+            boxShadow: '0 12px 24px -4px rgba(15, 23, 42, 0.12)',
             textAlign: 'center',
-            fontFamily: 'Plus Jakarta Sans, sans-serif',
+            fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
           }}
         >
-          <h2 style={{ margin: '0 0 8px', color: '#0f172a' }}>
+          <h2
+            style={{
+              margin: '0 0 8px',
+              color: '#0f172a',
+              fontFamily: "'Outfit', 'Inter', sans-serif",
+              fontWeight: 800,
+              letterSpacing: '-0.025em',
+            }}
+          >
             Actualizando estructura de datos
           </h2>
           <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#475569' }}>
@@ -58,7 +67,7 @@ class RootErrorBoundary extends React.Component<
             type="button"
             onClick={this.handleRecover}
             style={{
-              background: '#4f46e5',
+              background: 'linear-gradient(135deg, #4338ca 0%, #0e7490 100%)',
               color: '#ffffff',
               border: 'none',
               borderRadius: '10px',

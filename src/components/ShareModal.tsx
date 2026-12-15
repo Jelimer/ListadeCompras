@@ -24,6 +24,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [copied, setCopied] = useState(false);
   const modalCardRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useModalAccessibility({
     isOpen,
@@ -75,8 +76,21 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   useEffect(() => {
     if (!isOpen) {
       setCopied(false);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const formattedText = useMemo(
     () =>
@@ -94,7 +108,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     try {
       await navigator.clipboard.writeText(formattedText);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 2000);
     } catch {}
   };
 
@@ -123,7 +143,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card" ref={modalCardRef}>
+      <div className="modal-card" ref={modalCardRef} tabIndex={-1}>
         <div className="modal-header">
           <div className="modal-title-wrap">
             <Share2 size={20} aria-hidden="true" />
@@ -181,6 +201,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
 
           <div
+            role="region"
+            aria-label="Vista previa del texto para compartir"
+            tabIndex={0}
+            className="tabular-nums"
             style={{
               background: 'var(--bg-input)',
               border: '1px solid var(--border)',
@@ -190,7 +214,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
               overflowY: 'auto',
               whiteSpace: 'pre-wrap',
               fontSize: '13px',
-              fontFamily: 'monospace',
+              fontFamily: 'var(--font-mono)',
               color: 'var(--text-main)',
             }}
           >
@@ -198,11 +222,21 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </div>
 
           <div className="modal-actions-grid" style={{ marginTop: '4px' }}>
-            <button type="button" className="btn btn-primary" onClick={handleWhatsApp}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-label="Compartir lista por WhatsApp"
+              onClick={handleWhatsApp}
+            >
               <MessageCircle size={18} aria-hidden="true" />
               <span>WhatsApp</span>
             </button>
-            <button type="button" className="btn btn-secondary" onClick={handleCopy}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-label={copied ? 'Texto copiado al portapapeles' : 'Copiar texto de la lista al portapapeles'}
+              onClick={handleCopy}
+            >
               {copied ? <Check size={18} aria-hidden="true" /> : <Copy size={18} aria-hidden="true" />}
               <span>{copied ? '¡Copiado!' : 'Copiar Texto'}</span>
             </button>

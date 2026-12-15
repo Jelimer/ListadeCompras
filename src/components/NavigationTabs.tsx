@@ -120,6 +120,11 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(({
           role="tab"
           aria-selected={currentView === 'manage'}
           aria-controls="panel-manage"
+          aria-label={
+            duplicateCount > 0
+              ? `Catálogo y Locales (${duplicateCount} posibles duplicados detectados)`
+              : undefined
+          }
           tabIndex={currentView === 'manage' ? 0 : -1}
           type="button"
           data-view="manage"
@@ -199,6 +204,11 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(({
           role="tab"
           aria-selected={currentView === 'manage'}
           aria-controls="panel-manage"
+          aria-label={
+            duplicateCount > 0
+              ? `Gestión (${duplicateCount} posibles duplicados detectados)`
+              : undefined
+          }
           tabIndex={currentView === 'manage' ? 0 : -1}
           type="button"
           data-view="manage"
@@ -208,7 +218,7 @@ export const NavigationTabs: React.FC<NavigationTabsProps> = React.memo(({
           <Building2 size={19} aria-hidden="true" />
           <span>Gestión</span>
           {duplicateCount > 0 && (
-            <span className="bottom-nav-dot" title="Posibles duplicados detectados" />
+            <span className="bottom-nav-dot" title="Posibles duplicados detectados" aria-hidden="true" />
           )}
         </button>
       </nav>

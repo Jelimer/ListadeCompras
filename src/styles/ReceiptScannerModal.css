@@ -160,8 +160,8 @@
   left: 0;
   right: 0;
   height: 3px;
-  background: linear-gradient(90deg, transparent, #4f46e5, #38bdf8, transparent);
-  box-shadow: 0 0 14px 3px rgba(56, 189, 248, 0.85), 0 0 26px 6px rgba(79, 70, 229, 0.45);
+  background: linear-gradient(90deg, transparent, var(--primary-solid, #4338ca), var(--accent-cyan, #0e7490), transparent);
+  box-shadow: 0 0 14px 3px rgba(34, 211, 238, 0.78), 0 0 26px 6px rgba(67, 56, 202, 0.45);
   animation: scanLaser 1.8s ease-in-out infinite alternate;
   pointer-events: none;
   z-index: 2;
@@ -338,7 +338,7 @@
   padding: 10px 14px;
   border-radius: 10px;
   background: var(--primary-subtle);
-  border: 1px solid rgba(79, 70, 229, 0.25);
+  border: 1px solid rgba(67, 56, 202, 0.25);
   color: var(--text-main);
   font-size: 12.5px;
   line-height: 1.45;
@@ -361,14 +361,14 @@
 
 .receipt-link-select.is-linked {
   background: var(--success-subtle);
-  color: var(--success);
+  color: var(--success-soft-fg);
   border-color: rgba(4, 120, 87, 0.35);
 }
 
 .receipt-link-select.is-new {
   background: var(--primary-subtle);
-  color: var(--primary);
-  border-color: rgba(79, 70, 229, 0.3);
+  color: var(--primary-soft-fg);
+  border-color: rgba(67, 56, 202, 0.32);
 }
 
 .receipt-name-cell-stack {
@@ -437,5 +437,11 @@
 @media (prefers-reduced-motion: reduce) {
   .scanner-laser-line {
     animation: none !important;
+  }
+
+  .receipt-tab-btn,
+  .receipt-dropzone,
+  .btn-restore-raw-name {
+    transition: none !important;
   }
 }

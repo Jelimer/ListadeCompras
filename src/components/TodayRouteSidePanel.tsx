@@ -16,7 +16,7 @@ import {
 import { ShoppingItem, RouteOrigin } from '../types';
 import { calculateOptimalRoute, fetchOSRMRoute, OSRMRouteData } from '../utils/mapRoute';
 import { formatSkuCode, loadStoredOrigin } from '../utils/storage';
-import { formatMoney, formatNumber } from '../utils/formatters';
+import { formatMoney, formatNumber, escapeHtml } from '../utils/formatters';
 import {
   getTodayFullDate,
   getTodayDayMonth,
@@ -46,6 +46,7 @@ interface TodayRouteSidePanelProps {
   tomorrowItems?: ShoppingItem[];
   upcomingWeekItems?: ShoppingItem[];
   origin?: RouteOrigin;
+  theme?: 'light' | 'dark';
   coordsVersion?: number;
   onToggleCompleted: (id: string) => void;
   onClearTodayDate: (id: string) => void;
@@ -59,6 +60,7 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
   tomorrowItems = [],
   upcomingWeekItems = [],
   origin: propOrigin,
+  theme = 'light',
   coordsVersion = 0,
   onToggleCompleted,
   onClearTodayDate,
@@ -79,13 +81,18 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
 
-  // Si no hay productos para hoy pero sí para mañana, activar automáticamente la vista de mañana
+  const shouldAutoShowTomorrow = todayItems.length === 0 && tomorrowItems.length > 0;
+  const prevShouldAutoShowTomorrowRef = useRef<boolean>(shouldAutoShowTomorrow);
+
+  // Si pasa a no haber productos para hoy pero sí para mañana, activar automáticamente la vista de mañana una sola vez por transición
   useEffect(() => {
-    if (todayItems.length === 0 && tomorrowItems.length > 0 && !includeTomorrow) {
+    if (shouldAutoShowTomorrow && !prevShouldAutoShowTomorrowRef.current) {
       setIncludeTomorrow(true);
     }
-  }, [todayItems.length, tomorrowItems.length, includeTomorrow]);
+    prevShouldAutoShowTomorrowRef.current = shouldAutoShowTomorrow;
+  }, [shouldAutoShowTomorrow]);
 
   const activeOrigin = useMemo(() => propOrigin || loadStoredOrigin(), [propOrigin]);
 
@@ -185,7 +192,22 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
 
   // Initialize & update Leaflet map with two separate colored routes (HOY vs MAÑANA)
   useEffect(() => {
-    if (isMinimized || !mapContainerRef.current) return;
+    if (isMinimized) {
+      if (mapInstanceRef.current) {
+        try {
+          mapInstanceRef.current.stop();
+          mapInstanceRef.current.remove();
+        } catch {
+          // Ignore teardown errors when collapsing
+        }
+        mapInstanceRef.current = null;
+        layerGroupRef.current = null;
+        tileLayerRef.current = null;
+      }
+      return;
+    }
+
+    if (!mapContainerRef.current) return;
 
     if (!mapInstanceRef.current) {
       const map = L.map(mapContainerRef.current, {
@@ -196,11 +218,6 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         fadeAnimation: false,
         markerZoomAnimation: false,
       });
-
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-        attribution: '&copy; OpenStreetMap',
-      }).addTo(map);
 
       L.control.zoom({ position: 'bottomright' }).addTo(map);
 
@@ -218,22 +235,23 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
     const boundsPoints: [number, number][] = [[activeOrigin.lat, activeOrigin.lng]];
 
     // Origin marker
+    const escapedOriginAddr = escapeHtml(activeOrigin.address);
     const originIcon = L.divIcon({
       className: 'custom-leaflet-marker',
-      html: `<div class="today-map-pin origin-pin" title="Punto de partida: ${activeOrigin.address}">P</div>`,
+      html: `<div class="today-map-pin origin-pin" title="Punto de partida: ${escapedOriginAddr}">P</div>`,
       iconSize: [28, 28],
       iconAnchor: [14, 14],
     });
 
     L.marker([activeOrigin.lat, activeOrigin.lng], { icon: originIcon })
       .bindPopup(
-        `<div class="map-popup-box"><strong>Punto de Partida</strong><div class="map-popup-addr">${activeOrigin.address}</div></div>`
+        `<div class="map-popup-box"><strong>Punto de Partida</strong><div class="map-popup-addr">${escapedOriginAddr}</div></div>`
       )
       .addTo(lg);
 
     const todayStoreCoordsSet = new Set<string>();
 
-    // 1. Store markers for TODAY (Cobalt Blue #1D4ED8)
+    // 1. Store markers for TODAY (Índigo #4338ca / #818cf8)
     routeResult.orderedStops.forEach((stop, index) => {
       const stepNum = stop.stepIndex || index + 1;
       boundsPoints.push([stop.lat, stop.lng]);
@@ -241,6 +259,8 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
 
       const allItemsAtStop = [...(stop.pendingItems || []), ...(stop.completedItems || [])];
       const allCompleted = stop.pendingItems.length === 0 && allItemsAtStop.length > 0;
+      const escapedStore = escapeHtml(stop.storeName);
+      const escapedAddr = escapeHtml(stop.address);
 
       const stopIcon = L.divIcon({
         className: 'custom-leaflet-marker',
@@ -252,15 +272,15 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
       const itemsHtml = allItemsAtStop
         .slice(0, 6)
         .map((it) => {
-          const sku = it.skuCode || formatSkuCode(it.seqNumber || 1);
-          return `<li><span class="tabular-nums">${sku}</span> ${it.name} (${formatNumber(
-            it.quantity
+          const sku = escapeHtml(it.skuCode || formatSkuCode(it.seqNumber || 1));
+          return `<li><span class="tabular-nums">${sku}</span> ${escapeHtml(it.name)} (${escapeHtml(
+            formatNumber(it.quantity)
           )} un.)</li>`;
         })
         .join('');
 
       L.marker([stop.lat, stop.lng], { icon: stopIcon })
-        .bindTooltip(`HOY ${stepNum}. ${stop.storeName}`, {
+        .bindTooltip(`HOY ${stepNum}. ${escapedStore}`, {
           permanent: true,
           direction: 'top',
           offset: [0, -14],
@@ -268,13 +288,13 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         })
         .bindPopup(
           `<div class="map-popup-box">
-            <strong>HOY #${stepNum} · ${stop.storeName}</strong>
-            <div class="map-popup-addr">${stop.address}</div>
+            <strong>HOY #${stepNum} · ${escapedStore}</strong>
+            <div class="map-popup-addr">${escapedAddr}</div>
             <ul class="map-popup-list">${itemsHtml}</ul>
             ${
               stop.estimatedTotal > 0
-                ? `<div class="map-popup-footer tabular-nums">Subtotal HOY: ${formatMoney(
-                    stop.estimatedTotal
+                ? `<div class="map-popup-footer tabular-nums">Subtotal HOY: ${escapeHtml(
+                    formatMoney(stop.estimatedTotal)
                   )}</div>`
                 : ''
             }
@@ -283,10 +303,11 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         .addTo(lg);
     });
 
-    // Draw TODAY route polyline (Cobalt Blue #1d4ed8)
+    // Draw TODAY route polyline
+    const todayPolylineColor = theme === 'dark' ? '#818cf8' : '#4338ca';
     if (osrmData && osrmData.coordinates.length > 1) {
       L.polyline(osrmData.coordinates, {
-        color: '#1d4ed8',
+        color: todayPolylineColor,
         weight: 4,
         opacity: 0.88,
       }).addTo(lg);
@@ -296,7 +317,7 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         ...routeResult.orderedStops.map((s) => [s.lat, s.lng] as [number, number]),
       ];
       L.polyline(fallbackLatLngs, {
-        color: '#1d4ed8',
+        color: todayPolylineColor,
         weight: 3.5,
         dashArray: '6, 6',
         opacity: 0.82,
@@ -316,6 +337,8 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
 
         const allItemsAtStop = [...(stop.pendingItems || []), ...(stop.completedItems || [])];
         const allCompleted = stop.pendingItems.length === 0 && allItemsAtStop.length > 0;
+        const escapedStore = escapeHtml(stop.storeName);
+        const escapedAddr = escapeHtml(stop.address);
 
         const tomorrowIcon = L.divIcon({
           className: 'custom-leaflet-marker',
@@ -329,15 +352,15 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         const itemsHtml = allItemsAtStop
           .slice(0, 6)
           .map((it) => {
-            const sku = it.skuCode || formatSkuCode(it.seqNumber || 1);
-            return `<li><span class="tabular-nums">${sku}</span> ${it.name} (${formatNumber(
-              it.quantity
+            const sku = escapeHtml(it.skuCode || formatSkuCode(it.seqNumber || 1));
+            return `<li><span class="tabular-nums">${sku}</span> ${escapeHtml(it.name)} (${escapeHtml(
+              formatNumber(it.quantity)
             )} un.)</li>`;
           })
           .join('');
 
         L.marker([markerLat, markerLng], { icon: tomorrowIcon })
-          .bindTooltip(`MAÑANA M${stepNum}. ${stop.storeName}`, {
+          .bindTooltip(`MAÑANA M${stepNum}. ${escapedStore}`, {
             permanent: true,
             direction: overlapsWithToday ? 'bottom' : 'top',
             offset: overlapsWithToday ? [0, 14] : [0, -14],
@@ -345,13 +368,13 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
           })
           .bindPopup(
             `<div class="map-popup-box">
-              <strong>MAÑANA M${stepNum} · ${stop.storeName}</strong>
-              <div class="map-popup-addr">${stop.address}</div>
+              <strong>MAÑANA M${stepNum} · ${escapedStore}</strong>
+              <div class="map-popup-addr">${escapedAddr}</div>
               <ul class="map-popup-list">${itemsHtml}</ul>
               ${
                 stop.estimatedTotal > 0
-                  ? `<div class="map-popup-footer tabular-nums">Subtotal Mañana: ${formatMoney(
-                      stop.estimatedTotal
+                  ? `<div class="map-popup-footer tabular-nums">Subtotal Mañana: ${escapeHtml(
+                      formatMoney(stop.estimatedTotal)
                     )}</div>`
                   : ''
               }
@@ -395,6 +418,8 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
 
         const allItemsAtStop = [...(stop.pendingItems || []), ...(stop.completedItems || [])];
         const allCompleted = stop.pendingItems.length === 0 && allItemsAtStop.length > 0;
+        const escapedStore = escapeHtml(stop.storeName);
+        const escapedAddr = escapeHtml(stop.address);
 
         const upcomingIcon = L.divIcon({
           className: 'custom-leaflet-marker',
@@ -406,16 +431,16 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         const itemsHtml = allItemsAtStop
           .slice(0, 6)
           .map((it) => {
-            const sku = it.skuCode || formatSkuCode(it.seqNumber || 1);
+            const sku = escapeHtml(it.skuCode || formatSkuCode(it.seqNumber || 1));
             const dateTag = formatShortDayMonth(it.plannedDate);
-            return `<li><span class="tabular-nums">${sku}</span> ${it.name} (${formatNumber(
-              it.quantity
-            )} un.${dateTag ? ` · ${dateTag}` : ''})</li>`;
+            return `<li><span class="tabular-nums">${sku}</span> ${escapeHtml(it.name)} (${escapeHtml(
+              formatNumber(it.quantity)
+            )} un.${dateTag ? ` · ${escapeHtml(dateTag)}` : ''})</li>`;
           })
           .join('');
 
         L.marker([markerLat, markerLng], { icon: upcomingIcon })
-          .bindTooltip(`SEMANA S${stepNum}. ${stop.storeName}`, {
+          .bindTooltip(`SEMANA S${stepNum}. ${escapedStore}`, {
             permanent: true,
             direction: isShared ? 'left' : 'top',
             offset: isShared ? [-14, 0] : [0, -14],
@@ -423,13 +448,13 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
           })
           .bindPopup(
             `<div class="map-popup-box">
-              <strong>SEMANA S${stepNum} · ${stop.storeName}</strong>
-              <div class="map-popup-addr">${stop.address}</div>
+              <strong>SEMANA S${stepNum} · ${escapedStore}</strong>
+              <div class="map-popup-addr">${escapedAddr}</div>
               <ul class="map-popup-list">${itemsHtml}</ul>
               ${
                 stop.estimatedTotal > 0
-                  ? `<div class="map-popup-footer tabular-nums">Subtotal Semana: ${formatMoney(
-                      stop.estimatedTotal
+                  ? `<div class="map-popup-footer tabular-nums">Subtotal Semana: ${escapeHtml(
+                      formatMoney(stop.estimatedTotal)
                     )}</div>`
                   : ''
               }
@@ -461,6 +486,8 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
 
     const timerId = window.setTimeout(() => {
       if (!mapInstanceRef.current || mapInstanceRef.current !== map) return;
+      const container = map.getContainer();
+      if (!container || !container.isConnected) return;
       map.invalidateSize({ animate: false });
       if (focusedStopName) {
         const target =
@@ -502,7 +529,59 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
     includeUpcomingWeek,
     isMinimized,
     focusedStopName,
+    theme,
   ]);
+
+  // Adaptive tile layer for light/dark theme (CARTO dark_all with automatic OSM fallback)
+  useEffect(() => {
+    if (isMinimized) return;
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    if (tileLayerRef.current) {
+      tileLayerRef.current.remove();
+      tileLayerRef.current = null;
+    }
+
+    const container = mapContainerRef.current;
+    container?.classList.remove('today-map-osm-dark-fallback');
+
+    if (theme === 'dark') {
+      let darkErrorCount = 0;
+      const darkLayer = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+        {
+          attribution:
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+          subdomains: 'abcd',
+          maxZoom: 19,
+        }
+      );
+
+      darkLayer.on('tileerror', () => {
+        darkErrorCount++;
+        if (
+          darkErrorCount >= 4 &&
+          mapInstanceRef.current &&
+          tileLayerRef.current === darkLayer
+        ) {
+          darkLayer.remove();
+          container?.classList.add('today-map-osm-dark-fallback');
+          tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap',
+            maxZoom: 19,
+          }).addTo(mapInstanceRef.current);
+        }
+      });
+
+      tileLayerRef.current = darkLayer.addTo(map);
+    } else {
+      tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap',
+        maxZoom: 19,
+      }).addTo(map);
+    }
+  }, [theme, isMinimized]);
 
   // Clean up map instance on unmount
   useEffect(() => {
@@ -516,6 +595,7 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         }
         mapInstanceRef.current = null;
         layerGroupRef.current = null;
+        tileLayerRef.current = null;
       }
     };
   }, []);
@@ -595,8 +675,9 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
           className="btn-expand-today-panel"
           onClick={() => setIsMinimized(false)}
           title="Desplegar mapa y lista de compras de HOY y Mañana"
+          aria-label="Desplegar mapa y lista de compras de HOY y Mañana"
         >
-          <ChevronLeft size={18} />
+          <ChevronLeft size={18} aria-hidden="true" />
           <span className="today-collapsed-badge tabular-nums">
             {routeResult.orderedStops.length +
               (includeTomorrow ? tomorrowRouteResult.orderedStops.length : 0)}
@@ -615,7 +696,7 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
       {/* Cabecera Ejecutiva del Panel de HOY */}
       <div className="today-panel-header">
         <div className="today-panel-title-row">
-          <div className="today-panel-badge-pulse">
+          <div className="today-panel-badge-pulse" aria-hidden="true">
             <Calendar size={16} />
           </div>
           <div>
@@ -640,7 +721,7 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
           title="Contraer panel lateral de ruta"
           aria-label="Contraer panel lateral de ruta"
         >
-          <ChevronRight size={16} />
+          <ChevronRight size={16} aria-hidden="true" />
         </button>
       </div>
 
@@ -796,8 +877,9 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
             className="btn-today-map-tool"
             onClick={handleFitRoute}
             title="Encuadrar todos los lugares activos en el mapa"
+            aria-label="Encuadrar todos los lugares activos en el mapa"
           >
-            <Compass size={13} />
+            <Compass size={13} aria-hidden="true" />
             <span>Encuadrar</span>
           </button>
           {routeResult.googleMapsUrl && (
@@ -888,18 +970,28 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                     stop.pendingItems.length === 0 ? 'is-stop-done' : ''
                   }`}
                 >
-                  <div
-                    className="today-stop-card-header"
-                    onClick={() =>
-                      setFocusedStopName((prev) =>
-                        prev === stop.storeName ? null : stop.storeName
-                      )
-                    }
-                    role="button"
-                    tabIndex={0}
-                    title="Clic para enfocar este comercio en el mapa superior"
-                  >
-                    <div className="today-stop-title-group">
+                  <div className="today-stop-card-header">
+                    <div
+                      className="today-stop-title-group"
+                      role="button"
+                      tabIndex={0}
+                      aria-expanded={isFocused}
+                      aria-label={`Enfocar ${stop.storeName} en el mapa superior`}
+                      title="Clic para enfocar este comercio en el mapa superior"
+                      onClick={() =>
+                        setFocusedStopName((prev) =>
+                          prev === stop.storeName ? null : stop.storeName
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setFocusedStopName((prev) =>
+                            prev === stop.storeName ? null : stop.storeName
+                          );
+                        }
+                      }}
+                    >
                       <span className="today-stop-index tabular-nums">{stepNum}</span>
                       <div className="today-stop-text">
                         <div className="today-stop-name-row">
@@ -922,13 +1014,11 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                       <button
                         type="button"
                         className="btn-today-edit-pin"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEditStoreLocation(stop.storeName);
-                        }}
+                        onClick={() => onEditStoreLocation(stop.storeName)}
                         title={`Ajustar dirección o coordenadas de ${stop.storeName}`}
+                        aria-label={`Ajustar dirección o coordenadas de ${stop.storeName}`}
                       >
-                        <MapPin size={13} />
+                        <MapPin size={13} aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -963,9 +1053,10 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                                 type="button"
                                 className="btn-move-route-day to-tomorrow"
                                 title={`Pasar "${it.name}" al viaje de Mañana (${tomorrowDM})`}
+                                aria-label={`Pasar ${it.name} al viaje de Mañana`}
                                 onClick={() => onMoveToTomorrow(it.id)}
                               >
-                                <ArrowRightLeft size={11} />
+                                <ArrowRightLeft size={11} aria-hidden="true" />
                                 <span>Mañana</span>
                               </button>
                             )}
@@ -973,9 +1064,10 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                               type="button"
                               className="btn-today-unschedule"
                               title="Quitar fecha programada"
+                              aria-label={`Quitar fecha programada de ${it.name}`}
                               onClick={() => onClearTodayDate(it.id)}
                             >
-                              <X size={13} />
+                              <X size={13} aria-hidden="true" />
                             </button>
                           </div>
                         </li>
@@ -1025,18 +1117,28 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                         isFocused ? 'is-focused' : ''
                       } ${stop.pendingItems.length === 0 ? 'is-stop-done' : ''}`}
                     >
-                      <div
-                        className="today-stop-card-header tomorrow-stop-card-header"
-                        onClick={() =>
-                          setFocusedStopName((prev) =>
-                            prev === stop.storeName ? null : stop.storeName
-                          )
-                        }
-                        role="button"
-                        tabIndex={0}
-                        title="Clic para enfocar este comercio de Mañana en el mapa"
-                      >
-                        <div className="today-stop-title-group">
+                      <div className="today-stop-card-header tomorrow-stop-card-header">
+                        <div
+                          className="today-stop-title-group"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isFocused}
+                          aria-label={`Enfocar ${stop.storeName} de Mañana en el mapa`}
+                          title="Clic para enfocar este comercio de Mañana en el mapa"
+                          onClick={() =>
+                            setFocusedStopName((prev) =>
+                              prev === stop.storeName ? null : stop.storeName
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setFocusedStopName((prev) =>
+                                prev === stop.storeName ? null : stop.storeName
+                              );
+                            }
+                          }}
+                        >
                           <span className="today-stop-index tomorrow-stop-index tabular-nums">
                             M{stepNum}
                           </span>
@@ -1065,13 +1167,11 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                           <button
                             type="button"
                             className="btn-today-edit-pin"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onEditStoreLocation(stop.storeName);
-                            }}
+                            onClick={() => onEditStoreLocation(stop.storeName)}
                             title={`Ajustar dirección o coordenadas de ${stop.storeName}`}
+                            aria-label={`Ajustar dirección o coordenadas de ${stop.storeName}`}
                           >
-                            <MapPin size={13} />
+                            <MapPin size={13} aria-hidden="true" />
                           </button>
                         )}
                       </div>
@@ -1111,9 +1211,10 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                                     type="button"
                                     className="btn-move-route-day to-today"
                                     title={`Adelantar "${it.name}" al viaje de HOY`}
+                                    aria-label={`Adelantar ${it.name} al viaje de HOY`}
                                     onClick={() => onMoveToToday(it.id)}
                                   >
-                                    <ArrowRightLeft size={11} />
+                                    <ArrowRightLeft size={11} aria-hidden="true" />
                                     <span>Pasar a HOY</span>
                                   </button>
                                 )}
@@ -1121,9 +1222,10 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                                   type="button"
                                   className="btn-today-unschedule"
                                   title="Quitar fecha programada"
+                                  aria-label={`Quitar fecha programada de ${it.name}`}
                                   onClick={() => onClearTodayDate(it.id)}
                                 >
-                                  <X size={13} />
+                                  <X size={13} aria-hidden="true" />
                                 </button>
                               </div>
                             </li>
@@ -1174,18 +1276,28 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                         isFocused ? 'is-focused' : ''
                       } ${stop.pendingItems.length === 0 ? 'is-stop-done' : ''}`}
                     >
-                      <div
-                        className="today-stop-card-header upcoming-stop-card-header"
-                        onClick={() =>
-                          setFocusedStopName((prev) =>
-                            prev === stop.storeName ? null : stop.storeName
-                          )
-                        }
-                        role="button"
-                        tabIndex={0}
-                        title="Clic para enfocar este comercio de la semana en el mapa"
-                      >
-                        <div className="today-stop-title-group">
+                      <div className="today-stop-card-header upcoming-stop-card-header">
+                        <div
+                          className="today-stop-title-group"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={isFocused}
+                          aria-label={`Enfocar ${stop.storeName} de la semana en el mapa`}
+                          title="Clic para enfocar este comercio de la semana en el mapa"
+                          onClick={() =>
+                            setFocusedStopName((prev) =>
+                              prev === stop.storeName ? null : stop.storeName
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setFocusedStopName((prev) =>
+                                prev === stop.storeName ? null : stop.storeName
+                              );
+                            }
+                          }}
+                        >
                           <span className="today-stop-index upcoming-stop-index tabular-nums">
                             S{stepNum}
                           </span>
@@ -1212,13 +1324,11 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                           <button
                             type="button"
                             className="btn-today-edit-pin"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onEditStoreLocation(stop.storeName);
-                            }}
+                            onClick={() => onEditStoreLocation(stop.storeName)}
                             title={`Ajustar dirección o coordenadas de ${stop.storeName}`}
+                            aria-label={`Ajustar dirección o coordenadas de ${stop.storeName}`}
                           >
-                            <MapPin size={13} />
+                            <MapPin size={13} aria-hidden="true" />
                           </button>
                         )}
                       </div>
@@ -1264,9 +1374,10 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                                     type="button"
                                     className="btn-move-route-day to-today"
                                     title={`Adelantar "${it.name}" al viaje de HOY`}
+                                    aria-label={`Adelantar ${it.name} al viaje de HOY`}
                                     onClick={() => onMoveToToday(it.id)}
                                   >
-                                    <ArrowRightLeft size={11} />
+                                    <ArrowRightLeft size={11} aria-hidden="true" />
                                     <span>HOY</span>
                                   </button>
                                 )}
@@ -1275,6 +1386,7 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                                     type="button"
                                     className="btn-move-route-day to-tomorrow"
                                     title={`Pasar "${it.name}" al viaje de Mañana (${tomorrowDM})`}
+                                    aria-label={`Pasar ${it.name} al viaje de Mañana`}
                                     onClick={() => onMoveToTomorrow(it.id)}
                                   >
                                     <span>Mañana</span>
@@ -1284,9 +1396,10 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                                   type="button"
                                   className="btn-today-unschedule"
                                   title="Quitar fecha programada"
+                                  aria-label={`Quitar fecha programada de ${it.name}`}
                                   onClick={() => onClearTodayDate(it.id)}
                                 >
-                                  <X size={13} />
+                                  <X size={13} aria-hidden="true" />
                                 </button>
                               </div>
                             </li>

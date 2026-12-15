@@ -201,7 +201,7 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('data-theme', theme);
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (metaThemeColor) {
-      metaThemeColor.setAttribute('content', theme === 'dark' ? '#090d16' : '#f1f5f9');
+      metaThemeColor.setAttribute('content', theme === 'dark' ? '#070b14' : '#f4f6fb');
     }
     if (isFirstThemeSyncRef.current) {
       isFirstThemeSyncRef.current = false;
@@ -219,6 +219,17 @@ export const App: React.FC = () => {
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Sync store coordinate changes emitted from ManageView or other views
+  useEffect(() => {
+    const handleStoreCoordsChanged = () => {
+      setCoordsRevision((c) => c + 1);
+    };
+    window.addEventListener('store-coords-changed', handleStoreCoordsChanged);
+    return () => {
+      window.removeEventListener('store-coords-changed', handleStoreCoordsChanged);
     };
   }, []);
 
@@ -430,7 +441,6 @@ export const App: React.FC = () => {
         const item = prev.find((i) => i.id === id);
         if (item) {
           const previousCompleted = item.completed;
-          const previousDate = item.lastPurchasedDate;
           const nextCompleted = !previousCompleted;
           const pendingRemaining = next.filter((i) => !i.completed).length;
 
@@ -442,10 +452,17 @@ export const App: React.FC = () => {
             });
           }
 
+          const previousItemSnapshot: ShoppingItem = {
+            ...item,
+            ...(Array.isArray(item.purchaseHistory)
+              ? { purchaseHistory: item.purchaseHistory.map((h) => ({ ...h })) }
+              : {}),
+          };
+
           pushUndo({
-            type: 'TOGGLE_COMPLETED',
+            type: 'UPDATE_ITEM',
             timestamp: Date.now(),
-            payload: { id, previousCompleted, previousDate },
+            payload: { previousItem: previousItemSnapshot },
             description: previousCompleted
               ? `Pendiente nuevamente: ${item.skuCode || ''} "${item.name}"`
               : `Comprado (${todayStr}): ${item.skuCode || ''} "${item.name}"`,
@@ -834,7 +851,18 @@ export const App: React.FC = () => {
       case 'UPDATE_ITEM':
         applyItemsUpdate((prev) =>
           prev.map((i) =>
-            i.id === action.payload.previousItem.id ? { ...action.payload.previousItem } : i
+            i.id === action.payload.previousItem.id
+              ? {
+                  ...action.payload.previousItem,
+                  ...(Array.isArray(action.payload.previousItem.purchaseHistory)
+                    ? {
+                        purchaseHistory: action.payload.previousItem.purchaseHistory.map((h) => ({
+                          ...h,
+                        })),
+                      }
+                    : {}),
+                }
+              : i
           )
         );
         break;
@@ -1421,6 +1449,9 @@ export const App: React.FC = () => {
             onOpenReplenish={handleOpenReplenish}
             onOpenPriceHistory={handleOpenPriceHistory}
             origin={origin}
+            theme={theme}
+            coordsVersion={coordsRevision}
+            onCoordsUpdated={handleLocationSaved}
             onEditStoreLocation={handleOpenEditStore}
           />
         )}

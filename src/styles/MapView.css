@@ -2,14 +2,22 @@
    ESTILOS DE VISTA DE MAPA, RUTAS OSRM, VIAJES Y LEAFLET (MapView)
    ========================================================================== */
 
-/* Modo Panorámico Ampliado sin salto de padding sobre cabecera sticky */
+/* Modo Panorámico Ampliado sin salto de padding ni desbordamiento en móvil */
 .container.map-panoramic-mode,
 .container:has(#panel-map.active) {
-  max-width: 98vw !important;
-  width: 98vw !important;
+  width: 100% !important;
+  max-width: 100% !important;
   padding: 0 !important;
   margin: 0 auto;
   transition: background-color 0.2s ease, border-color 0.2s ease !important;
+}
+
+@media (min-width: 900px) {
+  .container.map-panoramic-mode,
+  .container:has(#panel-map.active) {
+    max-width: min(98vw, 1920px) !important;
+    width: 100% !important;
+  }
 }
 
 .panel-map-layout,
@@ -221,7 +229,7 @@
 }
 
 .btn-open-gmaps {
-  background: var(--success);
+  background: var(--success-solid);
   color: #ffffff;
   font-size: 1rem;
   font-weight: 700;
@@ -232,14 +240,15 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  transition: background 0.2s ease, transform 0.1s ease;
+  transition: background 0.2s ease, transform 0.1s ease, filter 0.15s ease;
   min-height: 48px;
   border: none;
   cursor: pointer;
 }
 
 .btn-open-gmaps:hover {
-  background: #065f46;
+  filter: brightness(0.92);
+  color: #ffffff;
 }
 
 .btn-open-gmaps:active {
@@ -254,12 +263,13 @@
 }
 
 [data-theme="dark"] .btn-open-gmaps {
-  background: var(--success);
-  color: #020617;
+  background: var(--success-solid);
+  color: #ffffff;
 }
 
 [data-theme="dark"] .btn-open-gmaps:hover {
-  background: #34d399;
+  filter: brightness(1.08);
+  color: #ffffff;
 }
 
 /* Botones flotantes del mapa */
@@ -316,7 +326,7 @@
   border-radius: 16px;
   border: 1px solid var(--border);
   padding: 14px 16px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -329,11 +339,13 @@
 }
 
 .trips-title {
+  font-family: var(--font-display);
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 700;
-  font-size: 0.95rem;
+  font-size: 0.98rem;
+  letter-spacing: -0.02em;
   color: var(--text-main);
 }
 
@@ -454,7 +466,7 @@
 
 .trip-meta-badge {
   font-weight: 600;
-  color: var(--primary);
+  color: var(--primary-soft-fg);
   background: var(--primary-soft);
   padding: 2px 8px;
   border-radius: 12px;
@@ -493,7 +505,7 @@
   border-radius: 16px;
   border: 1px solid var(--border);
   padding: 14px 16px;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -517,9 +529,11 @@
 }
 
 .route-stops-title h3 {
+  font-family: var(--font-display);
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 0.98rem;
   font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .route-stops-title svg {
@@ -650,7 +664,7 @@
 }
 
 .route-stop-card.excluded .stop-badge-idx {
-  background: var(--text-muted);
+  background: #475569;
 }
 
 .stop-info-body {
@@ -893,15 +907,15 @@
 }
 
 .map-pin-origin {
-  background: #047857;
+  background: var(--success-solid);
 }
 
 .map-pin-stop {
-  background: #4f46e5;
+  background: var(--primary-solid);
 }
 
 .map-pin-zero-pending {
-  background: #64748b;
+  background: #475569;
   border-color: rgba(255, 255, 255, 0.85);
   box-shadow: 0 2px 5px rgba(15, 23, 42, 0.2);
 }
@@ -963,12 +977,12 @@
 }
 
 .label-step-num {
-  color: #4f46e5;
+  color: var(--primary);
   font-weight: 800;
 }
 
 [data-theme="dark"] .label-step-num {
-  color: #818cf8;
+  color: var(--primary);
 }
 
 .label-item-count {
@@ -1028,7 +1042,18 @@
 
   .route-stop-card,
   .map-floating-btn,
-  .btn-open-gmaps {
+  .map-floating-btn:hover,
+  .map-floating-btn:active,
+  .btn-open-gmaps,
+  .btn-open-gmaps:active,
+  .btn-primary-outline,
+  .btn-reset-order,
+  .btn-trip-action,
+  .btn-stop-edit,
+  .stop-inline-item-row,
+  .stop-drag-handle,
+  .trip-select,
+  .btn-link-action {
     transition: none !important;
     transform: none !important;
   }

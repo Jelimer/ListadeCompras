@@ -86,7 +86,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card" ref={modalCardRef}>
+      <div className="modal-card" ref={modalCardRef} tabIndex={-1}>
         <div className="modal-header">
           <div className="modal-title-wrap">
             <h3 id="export-modal-title">Exportar Lista</h3>
@@ -118,6 +118,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <span>Incluir historial de tickets y ubicaciones GPS en el respaldo JSON</span>
             </label>
             <p
+              className="tabular-nums"
               style={{
                 margin: '6px 0 0 28px',
                 fontSize: '12px',
@@ -129,11 +130,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
 
           <div className="modal-actions-grid" style={{ marginTop: '16px' }}>
-            <button type="button" className="btn btn-primary" onClick={handleExportJSON}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-label="Exportar lista de compras como archivo JSON completo"
+              onClick={handleExportJSON}
+            >
               <FileCode size={18} aria-hidden="true" />
               <span>Exportar como JSON (Completo)</span>
             </button>
-            <button type="button" className="btn btn-secondary" onClick={handleExportCSV}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-label="Exportar lista de compras como archivo CSV para Excel"
+              onClick={handleExportCSV}
+            >
               <FileSpreadsheet size={18} aria-hidden="true" />
               <span>Exportar como CSV (Excel)</span>
             </button>
