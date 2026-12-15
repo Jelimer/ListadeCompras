@@ -56,9 +56,6 @@ export const Header: React.FC<HeaderProps> = React.memo(({
                 <span className="badge-text">{isOnline ? 'En línea' : 'Sin conexión'}</span>
               </div>
             </div>
-            <p className="brand-subtitle">
-              Gestión corporativa de suministros · Auditoría de precios y logística
-            </p>
           </div>
         </div>
       </div>

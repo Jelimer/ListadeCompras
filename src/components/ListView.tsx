@@ -34,6 +34,7 @@ import {
   SlidersHorizontal,
   ArrowUpDown,
   Navigation,
+  Store,
 } from 'lucide-react';
 import { ShoppingItem, ListSortOrder, RouteOrigin } from '../types';
 import { getCategoryIcon } from '../utils/categoryIcons';
@@ -133,6 +134,304 @@ export interface CatalogProductSuggestion {
   completed: boolean;
   quantity?: number;
 }
+
+export interface FilterDropdownOption {
+  id: string;
+  label: string;
+  searchText: string;
+  count?: number;
+  badge?: string;
+  group?: string;
+}
+
+export interface ListMultiFilters {
+  productFilters: string[];
+  storeFilters: string[];
+}
+
+export function matchesMultiSelectFilters(
+  item: ShoppingItem,
+  filters: ListMultiFilters
+): boolean {
+  const { productFilters, storeFilters } = filters;
+
+  if (storeFilters.length > 0) {
+    const storeSet = new Set(storeFilters);
+    const isPendingLoc = isPendingLocationName(item.location);
+    const locKey = normalizeLocKey((item.location && item.location.trim()) || 'General');
+    const storeMatch =
+      (isPendingLoc && storeSet.has('__PENDING_STORE__')) ||
+      (!isPendingLoc && storeSet.has(locKey));
+    if (!storeMatch) return false;
+  }
+
+  if (productFilters.length > 0) {
+    let requirePending = false;
+    let requireUnpriced = false;
+    const selectedCats = new Set<string>();
+    const selectedProdNames = new Set<string>();
+
+    for (const token of productFilters) {
+      if (token === 'status:pending') requirePending = true;
+      else if (token === 'status:unpriced') requireUnpriced = true;
+      else if (token.startsWith('cat:')) selectedCats.add(token.slice(4));
+      else if (token.startsWith('prod:')) selectedProdNames.add(token.slice(5));
+    }
+
+    if (requirePending && item.completed) return false;
+    if (requireUnpriced && (Number(item.unitPrice) || 0) > 0) return false;
+
+    if (selectedCats.size > 0 || selectedProdNames.size > 0) {
+      const itemCat = (item.category && item.category.trim()) || 'General';
+      const itemNormName = normalizeLocKey(item.name || '');
+      const matchesCat = selectedCats.has(itemCat);
+      const matchesProd = selectedProdNames.has(itemNormName);
+      if (!matchesCat && !matchesProd) return false;
+    }
+  }
+
+  return true;
+}
+
+interface MultiSelectFilterDropdownProps {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  placeholder: string;
+  options: FilterDropdownOption[];
+  selectedIds: string[];
+  onToggleOption: (optionId: string) => void;
+  onSelectMany: (optionIds: string[]) => void;
+  onClear: () => void;
+}
+
+const MultiSelectFilterDropdown: React.FC<MultiSelectFilterDropdownProps> = React.memo(
+  ({
+    id,
+    label,
+    icon,
+    placeholder,
+    options,
+    selectedIds,
+    onToggleOption,
+    onSelectMany,
+    onClear,
+  }) => {
+    const [isOpen, setIsOpen] = useState(false);
+    const [query, setQuery] = useState('');
+    const wrapRef = useRef<HTMLDivElement | null>(null);
+    const inputRef = useRef<HTMLInputElement | null>(null);
+    const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+      return () => {
+        if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      };
+    }, []);
+
+    useEffect(() => {
+      if (!isOpen) return;
+      const handlePointerDownOutside = (e: PointerEvent) => {
+        if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+          setIsOpen(false);
+          setQuery('');
+        }
+      };
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setIsOpen(false);
+          setQuery('');
+        }
+      };
+      document.addEventListener('pointerdown', handlePointerDownOutside);
+      document.addEventListener('keydown', handleKeyDown);
+      return () => {
+        document.removeEventListener('pointerdown', handlePointerDownOutside);
+        document.removeEventListener('keydown', handleKeyDown);
+      };
+    }, [isOpen]);
+
+    const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+    const filteredOptions = useMemo(() => {
+      const q = normalizeLocKey(query);
+      if (!q) return options;
+      const tokens = q.split(/\s+/).filter(Boolean);
+      return options.filter((opt) => tokens.every((tok) => opt.searchText.includes(tok)));
+    }, [options, query]);
+
+    const uncheckedVisibleIds = useMemo(
+      () => filteredOptions.filter((opt) => !selectedSet.has(opt.id)).map((opt) => opt.id),
+      [filteredOptions, selectedSet]
+    );
+
+    const handleToggleOpen = () => {
+      if (focusTimerRef.current) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+      if (isOpen) {
+        setIsOpen(false);
+        setQuery('');
+      } else {
+        setIsOpen(true);
+        setQuery('');
+        focusTimerRef.current = setTimeout(() => {
+          focusTimerRef.current = null;
+          inputRef.current?.focus();
+        }, 15);
+      }
+    };
+
+    const hasSelections = selectedIds.length > 0;
+    let lastGroup: string | undefined;
+
+    return (
+      <div
+        ref={wrapRef}
+        className={`filter-dropdown-wrap ${isOpen ? 'is-open' : ''}`}
+      >
+        <button
+          type="button"
+          id={id}
+          className={`category-chip filter-dropdown-trigger ${
+            hasSelections ? 'category-chip-active' : ''
+          }`}
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          aria-label={`Filtrar por ${label}${
+            hasSelections ? ` (${selectedIds.length} seleccionados)` : ''
+          }`}
+          onClick={handleToggleOpen}
+        >
+          {icon}
+          <span>{label}</span>
+          {hasSelections && (
+            <span className="filter-dropdown-badge tabular-nums">{selectedIds.length}</span>
+          )}
+          <ChevronDown
+            size={14}
+            className={`filter-dropdown-caret ${isOpen ? 'is-open' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
+
+        {isOpen && (
+          <div
+            className="filter-dropdown-popover"
+            role="dialog"
+            aria-label={`Opciones de filtro por ${label}`}
+          >
+            <div className="filter-dropdown-search-box">
+              <Search size={13} className="filter-dropdown-search-icon" aria-hidden="true" />
+              <input
+                ref={inputRef}
+                type="text"
+                className="filter-dropdown-search-input"
+                placeholder={placeholder}
+                aria-label={placeholder}
+                autoComplete="off"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="filter-dropdown-search-clear"
+                  aria-label="Limpiar búsqueda del desplegable"
+                  title="Limpiar"
+                  onClick={() => {
+                    setQuery('');
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <div className="filter-dropdown-actions">
+              <span className="filter-dropdown-summary tabular-nums">
+                {hasSelections
+                  ? `${formatNumber(selectedIds.length, 0)} ${
+                      selectedIds.length === 1 ? 'tildado' : 'tildados'
+                    }`
+                  : `${formatNumber(filteredOptions.length, 0)} ${
+                      filteredOptions.length === 1 ? 'opción' : 'opciones'
+                    }`}
+              </span>
+              <div className="filter-dropdown-action-btns">
+                {uncheckedVisibleIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="filter-dropdown-action-link"
+                    onClick={() => onSelectMany(uncheckedVisibleIds)}
+                  >
+                    Tildar visibles
+                  </button>
+                )}
+                {hasSelections && (
+                  <button
+                    type="button"
+                    className="filter-dropdown-action-link is-clear"
+                    onClick={onClear}
+                  >
+                    Limpiar
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="filter-dropdown-list">
+              {filteredOptions.length === 0 ? (
+                <div className="filter-dropdown-empty">
+                  Sin coincidencias para &ldquo;{query.trim()}&rdquo;
+                </div>
+              ) : (
+                filteredOptions.map((opt) => {
+                  const isChecked = selectedSet.has(opt.id);
+                  const showGroupHeader = Boolean(opt.group && opt.group !== lastGroup);
+                  if (opt.group) lastGroup = opt.group;
+                  return (
+                    <React.Fragment key={opt.id}>
+                      {showGroupHeader && (
+                        <div className="filter-dropdown-group-title">{opt.group}</div>
+                      )}
+                      <label
+                        className={`filter-dropdown-option ${isChecked ? 'is-checked' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="filter-dropdown-checkbox"
+                          checked={isChecked}
+                          onChange={() => onToggleOption(opt.id)}
+                        />
+                        {opt.badge && (
+                          <span className="item-sku-code filter-opt-sku tabular-nums">
+                            {opt.badge}
+                          </span>
+                        )}
+                        <span className="filter-opt-label" title={opt.label}>
+                          {opt.label}
+                        </span>
+                        {opt.count !== undefined && (
+                          <span className="filter-opt-count tabular-nums">
+                            ({formatNumber(opt.count, 0)})
+                          </span>
+                        )}
+                      </label>
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+MultiSelectFilterDropdown.displayName = 'MultiSelectFilterDropdown';
 
 interface DateOptionItem {
   value: string;
@@ -730,98 +1029,102 @@ export const ItemRow = React.memo<ItemRowProps>(
         data-id={item.id}
       >
         <div className="item-left">
-          <label className="checkbox-container">
-            <input
-              type="checkbox"
-              checked={item.completed}
-              onChange={() => onToggleCompleted(item.id)}
-              aria-label={`Marcar ${sku} ${item.name} como ${
-                item.completed ? 'pendiente' : 'comprado'
-              }`}
-            />
-            <span className="checkmark" />
-          </label>
+          <div className="item-identity">
+            <label className="checkbox-container">
+              <input
+                type="checkbox"
+                checked={item.completed}
+                onChange={() => onToggleCompleted(item.id)}
+                aria-label={`Marcar ${sku} ${item.name} como ${
+                  item.completed ? 'pendiente' : 'comprado'
+                }`}
+              />
+              <span className="checkmark" />
+            </label>
 
-          <div
-            className="category-avatar-pill"
-            title={`Categoría: ${item.category || 'General'}`}
-          >
-            <CategoryIcon size={16} aria-hidden="true" />
+            <div
+              className="category-avatar-pill"
+              title={`Categoría: ${item.category || 'General'}`}
+            >
+              <CategoryIcon size={16} aria-hidden="true" />
+            </div>
+
+            <span
+              className="item-sku-code tabular-nums"
+              title={`ID de producto ${sku}`}
+            >
+              {sku}
+            </span>
+
+            <span
+              className="item-name"
+              title="Haga clic para editar nombre o datos"
+              onClick={() => onStartEditing(item)}
+            >
+              {item.name}
+            </span>
           </div>
 
-          <span
-            className="item-sku-code tabular-nums"
-            title={`ID de producto ${sku}`}
-          >
-            {sku}
-          </span>
+          <div className="item-meta-controls">
+            <ProductPurchaseDateSelect
+              item={item}
+              onChangeDate={(newDate) => onProductDateChange(item, newDate)}
+            />
 
-          <span
-            className="item-name"
-            title="Haga clic para editar nombre o datos"
-            onClick={() => onStartEditing(item)}
-          >
-            {item.name}
-          </span>
+            <ProductStoreSelect
+              item={item}
+              stores={distinctLocations}
+              onChangeStore={(newStore) => onMoveItemToStore(item, newStore)}
+            />
 
-          <ProductPurchaseDateSelect
-            item={item}
-            onChangeDate={(newDate) => onProductDateChange(item, newDate)}
-          />
-
-          <ProductStoreSelect
-            item={item}
-            stores={distinctLocations}
-            onChangeStore={(newStore) => onMoveItemToStore(item, newStore)}
-          />
-
-          {item.completed ? (
-            <span
-              className={`item-purchase-date-badge tabular-nums ${
-                item.lastPurchasedDate ? 'has-date' : 'no-date'
-              }`}
-              title={
-                item.lastPurchasedDate
-                  ? `Comprado el ${item.lastPurchasedDate}`
-                  : 'Comprado sin fecha registrada — puedes pulsar Resetear (↺) para iniciar el registro con fecha'
-              }
-            >
-              <Calendar size={11} aria-hidden="true" />
-              <span>
-                {item.lastPurchasedDate || 'Sin fecha'}
-              </span>
-            </span>
-          ) : (
-            lastHistoryEntry?.date && (
+            {item.completed ? (
               <span
-                className="item-purchase-date-badge prev-date tabular-nums"
-                title={`Última compra registrada el ${lastHistoryEntry.date} en ${lastHistoryEntry.storeName} (${formatMoney(lastHistoryEntry.unitPrice)})`}
+                className={`item-purchase-date-badge tabular-nums ${
+                  item.lastPurchasedDate ? 'has-date' : 'no-date'
+                }`}
+                title={
+                  item.lastPurchasedDate
+                    ? `Comprado el ${item.lastPurchasedDate}`
+                    : 'Comprado sin fecha registrada — puedes pulsar Resetear (↺) para iniciar el registro con fecha'
+                }
               >
                 <Calendar size={11} aria-hidden="true" />
-                <span>Últ.: {lastHistoryEntry.date}</span>
+                <span>
+                  {item.lastPurchasedDate || 'Sin fecha'}
+                </span>
               </span>
-            )
-          )}
+            ) : (
+              lastHistoryEntry?.date && (
+                <span
+                  className="item-purchase-date-badge prev-date tabular-nums"
+                  title={`Última compra registrada el ${lastHistoryEntry.date} en ${lastHistoryEntry.storeName} (${formatMoney(lastHistoryEntry.unitPrice)})`}
+                >
+                  <Calendar size={11} aria-hidden="true" />
+                  <span>Últ.: {lastHistoryEntry.date}</span>
+                </span>
+              )
+            )}
 
-          {priceTrend.entriesCount >= 1 && (
-            <button
-              type="button"
-              className={`price-trend-badge tabular-nums ${trendClass}`}
-              title={trendTooltip}
-              aria-label={`Ver historial y tendencia de precios de ${item.name}: ${trendText}`}
-              disabled={!onOpenPriceHistory}
-              onClick={() => onOpenPriceHistory?.(item)}
-            >
-              {priceTrend.direction === 'up' ? (
-                <TrendingUp size={11} aria-hidden="true" />
-              ) : priceTrend.direction === 'down' ? (
-                <TrendingDown size={11} aria-hidden="true" />
-              ) : (
-                <History size={11} aria-hidden="true" />
-              )}
-              <span>{trendText}</span>
-            </button>
-          )}
+            {priceTrend.entriesCount >= 1 && (
+              <button
+                type="button"
+                className={`price-trend-badge tabular-nums ${trendClass}`}
+                title={trendTooltip}
+                aria-label={`Ver historial y tendencia de precios de ${item.name}: ${trendText}`}
+                disabled={!onOpenPriceHistory}
+                onClick={() => onOpenPriceHistory?.(item)}
+              >
+                {priceTrend.direction === 'up' ? (
+                  <TrendingUp size={11} aria-hidden="true" />
+                ) : priceTrend.direction === 'down' ? (
+                  <TrendingDown size={11} aria-hidden="true" />
+                ) : (
+                  <History size={11} aria-hidden="true" />
+                )}
+                <span>{trendText}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="item-right">
@@ -2651,7 +2954,8 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
   const sortOrderRef = useRef<ListSortOrder>(sortOrder);
   sortOrderRef.current = sortOrder;
   const [shoppingMode, setShoppingMode] = useState<boolean>(() => loadStoredSuperMode());
-  const [activeFilterChip, setActiveFilterChip] = useState<string>('__ALL__');
+  const [selectedProductFilters, setSelectedProductFilters] = useState<string[]>([]);
+  const [selectedStoreFilters, setSelectedStoreFilters] = useState<string[]>([]);
 
   const effectiveHideCompleted = shoppingMode || hideCompleted;
   const effectiveHideEmptyStores = shoppingMode || hideEmptyStores;
@@ -2797,16 +3101,47 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
   const [pendingAssignMap, setPendingAssignMap] = useState<Record<string, string>>({});
   const [pendingCustomStoreMap, setPendingCustomStoreMap] = useState<Record<string, string>>({});
 
-  const { totalCompletedCount, computedTotalSpent, pendingOnlyCount, unpricedCount, categoryCounts } = useMemo(() => {
+  const {
+    totalCompletedCount,
+    computedTotalSpent,
+    pendingOnlyCount,
+    unpricedCount,
+    categoryCounts,
+    storeCounts,
+    pendingStoreCount,
+    productNameCounts,
+  } = useMemo(() => {
     let completed = 0;
     let spentCents = 0;
     let pendingOnly = 0;
     let unpriced = 0;
+    let pendingStore = 0;
     const catMap = new Map<string, number>();
+    const stMap = new Map<string, { label: string; count: number }>();
+    const prodMap = new Map<string, number>();
 
     for (const it of items) {
       const cat = (it.category && it.category.trim()) || 'General';
       catMap.set(cat, (catMap.get(cat) || 0) + 1);
+
+      const normProd = normalizeLocKey(it.name || '');
+      if (normProd) {
+        prodMap.set(normProd, (prodMap.get(normProd) || 0) + 1);
+      }
+
+      if (isPendingLocationName(it.location)) {
+        pendingStore++;
+      } else {
+        const loc = (it.location && it.location.trim()) || 'General';
+        const locKey = normalizeLocKey(loc);
+        const existingSt = stMap.get(locKey);
+        if (existingSt) {
+          existingSt.count += 1;
+        } else {
+          stMap.set(locKey, { label: loc, count: 1 });
+        }
+      }
+
       const price = Number(it.unitPrice) || 0;
       const qty = Number(it.quantity) || 1;
       if (price <= 0) unpriced++;
@@ -2824,6 +3159,9 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
       pendingOnlyCount: pendingOnly,
       unpricedCount: unpriced,
       categoryCounts: catMap,
+      storeCounts: stMap,
+      pendingStoreCount: pendingStore,
+      productNameCounts: prodMap,
     };
   }, [items]);
 
@@ -2998,18 +3336,128 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     return computedLocations;
   }, [computedLocations]);
 
-  const matchesChipFilter = useCallback(
-    (item: ShoppingItem): boolean => {
-      if (activeFilterChip === '__ALL__') return true;
-      if (activeFilterChip === '__PENDING__') return !item.completed;
-      if (activeFilterChip === '__UNPRICED__') return (Number(item.unitPrice) || 0) <= 0;
-      if (activeFilterChip.startsWith('cat:')) {
-        const targetCat = activeFilterChip.slice(4);
-        return ((item.category && item.category.trim()) || 'General') === targetCat;
+  const productFilterOptions = useMemo<FilterDropdownOption[]>(() => {
+    const opts: FilterDropdownOption[] = [
+      {
+        id: 'status:pending',
+        label: 'Solo pendientes',
+        searchText: 'solo pendientes estado faltantes por comprar',
+        count: pendingOnlyCount,
+        group: 'Estado',
+      },
+    ];
+
+    if (unpricedCount > 0) {
+      opts.push({
+        id: 'status:unpriced',
+        label: 'Sin precio ($0)',
+        searchText: 'sin precio $0 cero cotizar estado',
+        count: unpricedCount,
+        group: 'Estado',
+      });
+    }
+
+    distinctCategories.forEach((cat) => {
+      const count = categoryCounts.get(cat) || 0;
+      if (count > 0) {
+        opts.push({
+          id: `cat:${cat}`,
+          label: cat,
+          searchText: normalizeLocKey(`categoria ${cat}`),
+          count,
+          group: 'Categorías',
+        });
       }
-      return true;
-    },
-    [activeFilterChip]
+    });
+
+    const sortedCatalog = [...catalogProducts].sort((a, b) =>
+      a.name.localeCompare(b.name, 'es')
+    );
+
+    sortedCatalog.forEach((prod) => {
+      const count = productNameCounts.get(prod.normName) || 1;
+      opts.push({
+        id: `prod:${prod.normName}`,
+        label: prod.name,
+        badge: prod.skuCode,
+        searchText: normalizeLocKey(`${prod.skuCode} ${prod.name} ${prod.category}`),
+        count: count > 1 ? count : undefined,
+        group: 'Productos',
+      });
+    });
+
+    return opts;
+  }, [pendingOnlyCount, unpricedCount, distinctCategories, categoryCounts, catalogProducts, productNameCounts]);
+
+  const storeFilterOptions = useMemo<FilterDropdownOption[]>(() => {
+    const entries = Array.from(storeCounts.entries())
+      .map(([key, info]) => ({
+        id: key,
+        label: info.label,
+        searchText: normalizeLocKey(info.label),
+        count: info.count,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'es'));
+
+    if (pendingStoreCount > 0) {
+      entries.push({
+        id: '__PENDING_STORE__',
+        label: 'Por averiguar / Sin lugar',
+        searchText: 'por averiguar sin lugar asignar pendiente',
+        count: pendingStoreCount,
+      });
+    }
+
+    return entries;
+  }, [storeCounts, pendingStoreCount]);
+
+  const productFilterLabelsMap = useMemo(() => {
+    const map = new Map<string, string>();
+    productFilterOptions.forEach((opt) => map.set(opt.id, opt.label));
+    return map;
+  }, [productFilterOptions]);
+
+  const storeFilterLabelsMap = useMemo(() => {
+    const map = new Map<string, string>();
+    storeFilterOptions.forEach((opt) => map.set(opt.id, opt.label));
+    return map;
+  }, [storeFilterOptions]);
+
+  const handleToggleProductFilter = useCallback((optionId: string) => {
+    setSelectedProductFilters((prev) =>
+      prev.includes(optionId) ? prev.filter((id) => id !== optionId) : [...prev, optionId]
+    );
+  }, []);
+
+  const handleSelectManyProductFilters = useCallback((optionIds: string[]) => {
+    setSelectedProductFilters((prev) => Array.from(new Set([...prev, ...optionIds])));
+  }, []);
+
+  const handleClearProductFilters = useCallback(() => {
+    setSelectedProductFilters([]);
+  }, []);
+
+  const handleToggleStoreFilter = useCallback((optionId: string) => {
+    setSelectedStoreFilters((prev) =>
+      prev.includes(optionId) ? prev.filter((id) => id !== optionId) : [...prev, optionId]
+    );
+  }, []);
+
+  const handleSelectManyStoreFilters = useCallback((optionIds: string[]) => {
+    setSelectedStoreFilters((prev) => Array.from(new Set([...prev, ...optionIds])));
+  }, []);
+
+  const handleClearStoreFilters = useCallback(() => {
+    setSelectedStoreFilters([]);
+  }, []);
+
+  const matchesChipFilter = useCallback(
+    (item: ShoppingItem): boolean =>
+      matchesMultiSelectFilters(item, {
+        productFilters: selectedProductFilters,
+        storeFilters: selectedStoreFilters,
+      }),
+    [selectedProductFilters, selectedStoreFilters]
   );
 
   // Normalized collapse check (includes both store cards and the "Por averiguar" section)
@@ -3300,7 +3748,35 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     setDragOverLocation(null);
   }, []);
 
-  const hasActiveFilters = activeFilterChip !== '__ALL__' || searchQuery.trim().length > 0;
+  const isAllFilterActive =
+    selectedProductFilters.length === 0 && selectedStoreFilters.length === 0;
+
+  const hasActiveFilters = !isAllFilterActive || searchQuery.trim().length > 0;
+
+  const activeFilterTags = useMemo(() => {
+    const tags: Array<{ kind: 'product' | 'store'; id: string; label: string }> = [];
+    selectedProductFilters.forEach((id) => {
+      tags.push({
+        kind: 'product',
+        id,
+        label: productFilterLabelsMap.get(id) || id,
+      });
+    });
+    selectedStoreFilters.forEach((id) => {
+      tags.push({
+        kind: 'store',
+        id,
+        label: storeFilterLabelsMap.get(id) || id,
+      });
+    });
+    return tags;
+  }, [selectedProductFilters, selectedStoreFilters, productFilterLabelsMap, storeFilterLabelsMap]);
+
+  const handleResetAllFilters = useCallback(() => {
+    setSelectedProductFilters([]);
+    setSelectedStoreFilters([]);
+    setSearchQuery('');
+  }, []);
 
   return (
     <section
@@ -3514,12 +3990,12 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
           </div>
         </div>
 
-        {/* Barra deslizable de filtros rápidos y categorías */}
+        {/* Barra de filtros desplegables: Todas + Productos + Locales */}
         {items.length > 0 && (
           <div
             className="category-chips-bar"
             role="group"
-            aria-label="Filtros rápidos por estado y categoría"
+            aria-label="Filtros por productos y locales"
           >
             <span className="category-chips-label" aria-hidden="true">
               <SlidersHorizontal size={14} />
@@ -3527,69 +4003,70 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
 
             <button
               type="button"
-              className={`category-chip ${activeFilterChip === '__ALL__' ? 'category-chip-active' : ''}`}
-              aria-pressed={activeFilterChip === '__ALL__'}
-              onClick={() => setActiveFilterChip('__ALL__')}
+              className={`category-chip ${isAllFilterActive ? 'category-chip-active' : ''}`}
+              aria-pressed={isAllFilterActive}
+              onClick={() => {
+                setSelectedProductFilters([]);
+                setSelectedStoreFilters([]);
+              }}
             >
               <span>Todas ({formatNumber(items.length, 0)})</span>
             </button>
 
-            <button
-              type="button"
-              className={`category-chip ${activeFilterChip === '__PENDING__' ? 'category-chip-active' : ''}`}
-              aria-pressed={activeFilterChip === '__PENDING__'}
-              onClick={() =>
-                setActiveFilterChip((prev) => (prev === '__PENDING__' ? '__ALL__' : '__PENDING__'))
-              }
-            >
-              <span>Solo pendientes ({formatNumber(pendingOnlyCount, 0)})</span>
-            </button>
+            <MultiSelectFilterDropdown
+              id="filterDropdownProducts"
+              label="Productos"
+              icon={<Package size={14} aria-hidden="true" />}
+              placeholder="Buscar producto, categoría o estado..."
+              options={productFilterOptions}
+              selectedIds={selectedProductFilters}
+              onToggleOption={handleToggleProductFilter}
+              onSelectMany={handleSelectManyProductFilters}
+              onClear={handleClearProductFilters}
+            />
 
-            {unpricedCount > 0 && (
+            <MultiSelectFilterDropdown
+              id="filterDropdownStores"
+              label="Locales"
+              icon={<Store size={14} aria-hidden="true" />}
+              placeholder="Buscar local o comercio..."
+              options={storeFilterOptions}
+              selectedIds={selectedStoreFilters}
+              onToggleOption={handleToggleStoreFilter}
+              onSelectMany={handleSelectManyStoreFilters}
+              onClear={handleClearStoreFilters}
+            />
+
+            {activeFilterTags.slice(0, 4).map((tag) => (
               <button
+                key={`${tag.kind}:${tag.id}`}
                 type="button"
-                className={`category-chip ${activeFilterChip === '__UNPRICED__' ? 'category-chip-active' : ''}`}
-                aria-pressed={activeFilterChip === '__UNPRICED__'}
+                className="category-chip active-selection-pill"
+                title={`Quitar filtro "${tag.label}"`}
+                aria-label={`Quitar filtro ${tag.label}`}
                 onClick={() =>
-                  setActiveFilterChip((prev) => (prev === '__UNPRICED__' ? '__ALL__' : '__UNPRICED__'))
+                  tag.kind === 'product'
+                    ? handleToggleProductFilter(tag.id)
+                    : handleToggleStoreFilter(tag.id)
                 }
               >
-                <span>Sin precio ($0) ({formatNumber(unpricedCount, 0)})</span>
+                <span>{tag.label}</span>
+                <X size={12} aria-hidden="true" />
               </button>
-            )}
+            ))}
 
-            {distinctCategories.map((cat) => {
-              const CatIcon = getCategoryIcon(cat);
-              const chipKey = `cat:${cat}`;
-              const catCount = categoryCounts.get(cat) || 0;
-              const isSelected = activeFilterChip === chipKey;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  className={`category-chip ${isSelected ? 'category-chip-active' : ''}`}
-                  aria-pressed={isSelected}
-                  onClick={() =>
-                    setActiveFilterChip((prev) => (prev === chipKey ? '__ALL__' : chipKey))
-                  }
-                >
-                  <CatIcon size={14} aria-hidden="true" />
-                  <span>
-                    {cat} ({formatNumber(catCount, 0)})
-                  </span>
-                </button>
-              );
-            })}
+            {activeFilterTags.length > 4 && (
+              <span className="filter-more-pill tabular-nums">
+                +{formatNumber(activeFilterTags.length - 4, 0)} más
+              </span>
+            )}
 
             {hasActiveFilters && (
               <button
                 type="button"
                 className="category-chip category-chip-reset"
-                onClick={() => {
-                  setActiveFilterChip('__ALL__');
-                  setSearchQuery('');
-                }}
-                title="Restablecer búsqueda y filtro de categoría"
+                onClick={handleResetAllFilters}
+                title="Restablecer búsqueda y filtros seleccionados"
               >
                 <X size={13} aria-hidden="true" />
                 <span>Limpiar filtros</span>
@@ -3846,10 +4323,7 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
                     <button
                       type="button"
                       className="btn btn-sm btn-secondary"
-                      onClick={() => {
-                        setActiveFilterChip('__ALL__');
-                        setSearchQuery('');
-                      }}
+                      onClick={handleResetAllFilters}
                     >
                       <X size={14} aria-hidden="true" />
                       <span>Limpiar filtros activos</span>

@@ -604,6 +604,7 @@ describe('M1-M3: Verificación integral visual, WCAG AA, accesibilidad AST, segu
 
       assert.ok(headerHtml.includes('Lista de Compra'));
       assert.ok(headerHtml.includes('PRO'));
+      assert.ok(!headerHtml.includes('Gestión corporativa de suministros'));
       assert.ok(headerHtml.includes('En línea'));
       assert.ok(headerHtml.includes('Subir Ticket'));
       assert.ok(headerHtml.includes('Catálogo'));
@@ -678,7 +679,9 @@ describe('M1-M3: Verificación integral visual, WCAG AA, accesibilidad AST, segu
       );
 
       assert.ok(html.includes('panel-list'));
-      assert.ok(html.includes('Solo pendientes (2)'));
+      assert.ok(html.includes('Todas (2)'));
+      assert.ok(html.includes('id="filterDropdownProducts"'));
+      assert.ok(html.includes('id="filterDropdownStores"'));
       assert.ok(html.includes('Por averiguar / Sin lugar asignado'));
       assert.ok(html.includes('Modo Súper'));
       assert.ok(html.includes('Café Molido 500g'));
@@ -726,11 +729,25 @@ describe('M1-M3: Verificación integral visual, WCAG AA, accesibilidad AST, segu
           plannedDate: getTomorrowFullDate(),
         });
 
+        const nextWeekDate = new Date();
+        nextWeekDate.setDate(nextWeekDate.getDate() + 4);
+        const upcomingDateStr = `${String(nextWeekDate.getDate()).padStart(2, '0')}/${String(
+          nextWeekDate.getMonth() + 1
+        ).padStart(2, '0')}/${nextWeekDate.getFullYear()}`;
+        const upcomingItem = makeItem({
+          id: 'up-1',
+          seqNumber: 3,
+          skuCode: '#003',
+          name: 'Carbón Vegetal',
+          location: 'Avícola Santa Ana',
+          plannedDate: upcomingDateStr,
+        });
+
         const html = renderToStaticMarkup(
           React.createElement(TodayRouteSidePanel, {
             todayItems: [todayItem],
             tomorrowItems: [tomorrowItem],
-            upcomingWeekItems: [],
+            upcomingWeekItems: [upcomingItem],
             theme: 'dark',
             coordsVersion: 2,
             onToggleCompleted: () => {},
@@ -748,6 +765,9 @@ describe('M1-M3: Verificación integral visual, WCAG AA, accesibilidad AST, segu
         assert.ok(html.includes('Abrir recorrido de HOY en Google Maps'));
         assert.ok(html.includes('Ver también posible viaje de'));
         assert.ok(html.includes('Ver próximos viajes de la semana'));
+        assert.ok(html.includes('PRÓX. SEMANA · 1 prod.'));
+        assert.ok(html.includes('Avícola Santa Ana (1)'));
+        assert.ok(html.includes('Mostrar en mapa y ver detalle'));
         assert.ok(html.includes('Aceite de Oliva'));
       } finally {
         if (prevWindow === undefined) delete g.window;

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { register } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ListView } from '../src/components/ListView';
+import { ListView, matchesMultiSelectFilters } from '../src/components/ListView';
 import { PriceHistoryModal } from '../src/components/PriceHistoryModal';
 import { ReplenishModal } from '../src/components/ReplenishModal';
 import { ShareModal } from '../src/components/ShareModal';
@@ -117,15 +117,49 @@ describe('M4: Pruebas funcionales y de integración SSR para mejoras en español
 
       assert.ok(html.includes('panel-list'));
       assert.ok(html.includes('Todas (3)'));
-      assert.ok(html.includes('Solo pendientes (2)'));
-      assert.ok(html.includes('Sin precio ($0) (1)'));
-      assert.ok(html.includes('Almacén (1)'));
-      assert.ok(html.includes('Lácteos (1)'));
-      assert.ok(html.includes('Verdulería (1)'));
+      assert.ok(html.includes('id="filterDropdownProducts"'));
+      assert.ok(html.includes('id="filterDropdownStores"'));
+      assert.ok(html.includes('Productos'));
+      assert.ok(html.includes('Locales'));
       assert.ok(html.includes('Modo Súper'));
       assert.ok(!html.includes('id="btnOpenReplenish"'), 'Sin onOpenReplenish no debe mostrar botón Reponer Habituales');
       assert.ok(html.includes('▲ +10%'), 'Debe mostrar badge de subida de precio en Café Tostado');
       assert.ok(html.includes('▼ -20%'), 'Debe mostrar badge de baja de precio en Leche Descremada');
+    });
+
+    it('matchesMultiSelectFilters filtra correctamente por múltiples productos, categorías, estado y locales', () => {
+      const pendingOnly = sampleItems.filter((it) =>
+        matchesMultiSelectFilters(it, {
+          productFilters: ['status:pending'],
+          storeFilters: [],
+        })
+      );
+      assert.strictEqual(pendingOnly.length, 2);
+
+      const unpricedOnly = sampleItems.filter((it) =>
+        matchesMultiSelectFilters(it, {
+          productFilters: ['status:unpriced'],
+          storeFilters: [],
+        })
+      );
+      assert.strictEqual(unpricedOnly.length, 1);
+      assert.strictEqual(unpricedOnly[0].name, 'Tomate Redondo');
+
+      const multiStore = sampleItems.filter((it) =>
+        matchesMultiSelectFilters(it, {
+          productFilters: [],
+          storeFilters: ['carrefour'],
+        })
+      );
+      assert.strictEqual(multiStore.length, 2);
+
+      const combined = sampleItems.filter((it) =>
+        matchesMultiSelectFilters(it, {
+          productFilters: ['status:pending', 'cat:Almacén', 'prod:tomate redondo'],
+          storeFilters: ['carrefour', 'verduleria el bosque'],
+        })
+      );
+      assert.strictEqual(combined.length, 2);
     });
 
     it('renderiza con props completas: Reponer Habituales, Modo Súper desactivado y botones de historial habilitados', () => {
@@ -149,8 +183,8 @@ describe('M4: Pruebas funcionales y de integración SSR para mejoras en español
       assert.ok(html.includes('id="btnOpenReplenish"'));
       assert.ok(html.includes('Reponer Habituales (1)'));
       assert.ok(html.includes('Todas (3)'));
-      assert.ok(html.includes('Solo pendientes (2)'));
-      assert.ok(html.includes('Sin precio ($0) (1)'));
+      assert.ok(html.includes('id="filterDropdownProducts"'));
+      assert.ok(html.includes('id="filterDropdownStores"'));
       assert.ok(html.includes('▲ +10%'));
       assert.ok(html.includes('▼ -20%'));
       assert.ok(html.includes('Ver historial y tendencia de precios de Café Tostado'));

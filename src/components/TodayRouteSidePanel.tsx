@@ -27,7 +27,9 @@ import {
   isItemScheduledForTomorrow,
   isItemScheduledForNextWeek,
   formatShortDayMonth,
+  parsePlannedDate,
 } from '../utils/plannedDates';
+import { normalizeLocKey } from '../utils/locations';
 
 export {
   getTodayFullDate,
@@ -642,6 +644,63 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
     }, 0);
   }, [upcomingWeekItems]);
 
+  const upcomingWeekPreview = useMemo(() => {
+    const storeSet = new Set<string>();
+    const byDateMap = new Map<
+      string,
+      {
+        dateLabel: string;
+        sortTime: number;
+        stores: Map<string, { storeName: string; count: number; pendingCount: number }>;
+      }
+    >();
+
+    for (const it of upcomingWeekItems) {
+      const storeName = (it.location && it.location.trim()) || 'General';
+      const storeKey = normalizeLocKey(storeName);
+      storeSet.add(storeKey);
+
+      const parsed = parsePlannedDate(it.plannedDate);
+      const dateLabel = formatShortDayMonth(it.plannedDate) || 'Próx.';
+      const sortTime = parsed ? parsed.getTime() : Number.MAX_SAFE_INTEGER;
+
+      let dateEntry = byDateMap.get(dateLabel);
+      if (!dateEntry) {
+        dateEntry = { dateLabel, sortTime, stores: new Map() };
+        byDateMap.set(dateLabel, dateEntry);
+      } else if (sortTime < dateEntry.sortTime) {
+        dateEntry.sortTime = sortTime;
+      }
+
+      const stEntry = dateEntry.stores.get(storeKey);
+      if (stEntry) {
+        stEntry.count += 1;
+        if (!it.completed) stEntry.pendingCount += 1;
+      } else {
+        dateEntry.stores.set(storeKey, {
+          storeName,
+          count: 1,
+          pendingCount: it.completed ? 0 : 1,
+        });
+      }
+    }
+
+    const byDate = Array.from(byDateMap.values())
+      .sort((a, b) => a.sortTime - b.sortTime)
+      .map((entry) => ({
+        dateLabel: entry.dateLabel,
+        stores: Array.from(entry.stores.values()).sort((a, b) =>
+          a.storeName.localeCompare(b.storeName, 'es')
+        ),
+      }));
+
+    return {
+      totalStores: storeSet.size,
+      totalItems: upcomingWeekItems.length,
+      byDate,
+    };
+  }, [upcomingWeekItems]);
+
   const totalDistanceKm = osrmData
     ? osrmData.totalDistanceKm
     : routeResult.totalUrbanDistanceKm;
@@ -708,9 +767,14 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                   MAÑANA · {tomorrowDM}
                 </span>
               )}
+              {upcomingWeekItems.length > 0 && (
+                <span className="today-panel-date-tag upcoming-date-tag tabular-nums">
+                  PRÓX. SEMANA · {upcomingWeekItems.length} prod.
+                </span>
+              )}
             </h3>
             <p className="today-panel-subtitle">
-              Análisis de trayectos separados por color para Hoy y Mañana
+              Trayectos separados por color para Hoy, Mañana y próximos días
             </p>
           </div>
         </div>
@@ -747,6 +811,16 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
             />
             <span className="upcoming-checkbox-text">
               Ver próximos viajes de la semana <strong>({upcomingWeekRange})</strong>
+              {upcomingWeekPreview.totalItems > 0 ? (
+                <span className="upcoming-checkbox-meta tabular-nums">
+                  {' '}
+                  · {upcomingWeekPreview.totalStores}{' '}
+                  {upcomingWeekPreview.totalStores === 1 ? 'local' : 'locales'} (
+                  {upcomingWeekPreview.totalItems} prod.)
+                </span>
+              ) : (
+                <span className="upcoming-checkbox-meta is-empty"> · Sin viajes aún</span>
+              )}
             </span>
           </label>
         </div>
@@ -832,8 +906,8 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         </div>
       )}
 
-      {/* Cinta de KPIs de PRÓXIMA SEMANA (visible solo cuando el usuario la tilda) */}
-      {includeUpcomingWeek && (
+      {/* Cinta de KPIs de PRÓXIMA SEMANA (visible al tildar) o resumen compacto previo (sin tildar) */}
+      {includeUpcomingWeek ? (
         <div className="today-panel-kpis upcoming-panel-kpis tabular-nums">
           <div className="today-kpi-item">
             <span className="today-kpi-label upcoming-kpi-label">
@@ -861,6 +935,48 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
               {formatMoney(totalUpcomingAmount)}
             </span>
           </div>
+        </div>
+      ) : (
+        <div
+          className={`upcoming-preview-strip ${
+            upcomingWeekPreview.totalItems === 0 ? 'is-empty' : ''
+          }`}
+        >
+          <div className="upcoming-preview-strip-text">
+            <span className="legend-color-dot dot-upcoming" aria-hidden="true" />
+            {upcomingWeekPreview.totalItems > 0 ? (
+              <span>
+                <strong>Próx. semana ({upcomingWeekRange}):</strong>{' '}
+                <span className="tabular-nums">
+                  {upcomingWeekPreview.totalStores}{' '}
+                  {upcomingWeekPreview.totalStores === 1 ? 'local' : 'locales'} (
+                  {upcomingWeekPreview.totalItems} prod.)
+                </span>
+                {' · '}
+                {upcomingWeekPreview.byDate
+                  .map(
+                    (d) =>
+                      `${d.dateLabel}: ${d.stores
+                        .map((s) => `${s.storeName} (${s.count})`)
+                        .join(', ')}`
+                  )
+                  .join(' · ')}
+              </span>
+            ) : (
+              <span>
+                <strong>Próx. semana ({upcomingWeekRange}):</strong> Sin viajes programados aún.
+              </span>
+            )}
+          </div>
+          {upcomingWeekPreview.totalItems > 0 && (
+            <button
+              type="button"
+              className="btn-upcoming-preview-show"
+              onClick={() => setIncludeUpcomingWeek(true)}
+            >
+              Ver en mapa
+            </button>
+          )}
         </div>
       )}
 
@@ -934,6 +1050,8 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
               : ''}
             {includeUpcomingWeek
               ? ` · Semana (${upcomingWeekRouteResult.orderedStops.length})`
+              : upcomingWeekPreview.totalStores > 0
+              ? ` · Próx. semana (${upcomingWeekPreview.totalStores})`
               : ''}
           </span>
           <span className="today-stops-count tabular-nums">
@@ -1239,8 +1357,8 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
             </div>
           )}
 
-          {/* SECCIÓN 3: PRÓXIMOS VIAJES DE LA SEMANA (DESACTIVADA POR DEFECTO) */}
-          {includeUpcomingWeek && (
+          {/* SECCIÓN 3: PRÓXIMOS VIAJES DE LA SEMANA (VISTA PREVIA SIEMPRE VISIBLE; DETALLE Y MAPA AL TILDAR) */}
+          {includeUpcomingWeek ? (
             <div className="upcoming-stops-divider-block">
               <div className="upcoming-stops-banner">
                 <span>Próximos Viajes de la Semana ({upcomingWeekRange})</span>
@@ -1409,6 +1527,58 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                     </div>
                   );
                 })
+              )}
+            </div>
+          ) : (
+            <div className="upcoming-stops-divider-block upcoming-preview-block">
+              <div className="upcoming-stops-banner upcoming-preview-banner">
+                <span>Próximos Viajes de la Semana ({upcomingWeekRange})</span>
+                <span className="tabular-nums">
+                  {upcomingWeekPreview.totalStores}{' '}
+                  {upcomingWeekPreview.totalStores === 1 ? 'local' : 'locales'} ·{' '}
+                  {upcomingWeekPreview.totalItems} prod.
+                  {totalUpcomingAmount > 0 ? ` · ${formatMoney(totalUpcomingAmount)}` : ''}
+                </span>
+              </div>
+
+              {upcomingWeekPreview.totalItems === 0 ? (
+                <div className="tomorrow-empty-box">
+                  Sin viajes programados para los próximos días ({upcomingWeekRange}).
+                </div>
+              ) : (
+                <div className="upcoming-preview-card">
+                  <ul className="upcoming-preview-date-list">
+                    {upcomingWeekPreview.byDate.map((dateGroup) => (
+                      <li key={dateGroup.dateLabel} className="upcoming-preview-date-row">
+                        <span className="today-item-date-pill tabular-nums">
+                          {dateGroup.dateLabel}
+                        </span>
+                        <div className="upcoming-preview-stores">
+                          {dateGroup.stores.map((st) => (
+                            <span
+                              key={`${dateGroup.dateLabel}_${st.storeName}`}
+                              className="upcoming-preview-store-chip tabular-nums"
+                            >
+                              {st.storeName} ({st.count})
+                            </span>
+                          ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="upcoming-preview-footer">
+                    <span className="upcoming-preview-hint">
+                      Sin marcar en el mapa todavía
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-upcoming-preview-show"
+                      onClick={() => setIncludeUpcomingWeek(true)}
+                    >
+                      Mostrar en mapa y ver detalle
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}
