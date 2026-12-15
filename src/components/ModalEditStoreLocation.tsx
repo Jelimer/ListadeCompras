@@ -1,8 +1,11 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { MapPin, X, Search, Check, Crosshair } from 'lucide-react';
-import { StoredStoreCoordinate } from '../types';
+import React, { useState, useEffect, useRef } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { MapPin, X, Search, Check, Crosshair, ExternalLink } from 'lucide-react';
+import { StoredStoreCoordinate, RouteOrigin } from '../types';
 import { geocodeAddress } from '../utils/mapRoute';
 import {
+  DEFAULT_ORIGIN,
   loadStoredCoordinates,
   saveStoreCoordinate,
   removeStoreCoordinate,
@@ -12,6 +15,8 @@ import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
 interface ModalEditStoreLocationProps {
   storeName: string | null;
+  origin?: RouteOrigin;
+  theme?: 'light' | 'dark';
   onClose: () => void;
   onStartMapPicker: (storeName: string) => void;
   onLocationSaved: () => void;
@@ -19,13 +24,23 @@ interface ModalEditStoreLocationProps {
 
 export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
   storeName,
+  origin,
+  theme = 'light',
   onClose,
   onStartMapPicker,
   onLocationSaved,
 }) => {
   const modalCardRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const markerRef = useRef<L.Marker | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const addressInputRef = useRef<string>('');
+  const storeNameRef = useRef<string | null>(storeName);
+  storeNameRef.current = storeName;
+  const onLocationSavedRef = useRef(onLocationSaved);
+  onLocationSavedRef.current = onLocationSaved;
 
   useModalAccessibility({
     isOpen: Boolean(storeName),
@@ -34,62 +49,294 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
     initialFocusRef: inputRef,
   });
 
-  const currentCoord: StoredStoreCoordinate | undefined = useMemo(() => {
+  const [savedCoord, setSavedCoord] = useState<StoredStoreCoordinate | undefined>(() => {
     if (!storeName) return undefined;
     const stored = loadStoredCoordinates();
     return stored[normalizeStoreKey(storeName)];
-  }, [storeName]);
-
-  const [addressInput, setAddressInput] = useState(currentCoord?.address || '');
+  });
+  const [addressInput, setAddressInput] = useState(savedCoord?.address || '');
+  addressInputRef.current = addressInput;
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusType, setStatusType] = useState<'info' | 'success' | 'error'>('info');
 
   useEffect(() => {
-    setAddressInput(currentCoord?.address || '');
+    if (!storeName) {
+      setSavedCoord(undefined);
+      setAddressInput('');
+      setStatusMessage(null);
+      return;
+    }
+    const stored = loadStoredCoordinates();
+    const coord = stored[normalizeStoreKey(storeName)];
+    setSavedCoord(coord);
+    setAddressInput(coord?.address || '');
     setStatusMessage(null);
-    return () => {
-      if (closeTimeoutRef.current) {
-        clearTimeout(closeTimeoutRef.current);
-        closeTimeoutRef.current = null;
+    setStatusType('info');
+  }, [storeName]);
+
+  // Inicializar mini-mapa interactivo Leaflet dentro del modal para verificar y ajustar el pin
+  useEffect(() => {
+    if (!storeName) return;
+    const container = mapContainerRef.current;
+    if (!container) return;
+
+    let disposed = false;
+    const stored = loadStoredCoordinates();
+    const initialCoord = stored[normalizeStoreKey(storeName)];
+    const fallbackLat = origin?.lat ?? DEFAULT_ORIGIN.lat;
+    const fallbackLng = origin?.lng ?? DEFAULT_ORIGIN.lng;
+    const initLat = initialCoord?.lat ?? fallbackLat;
+    const initLng = initialCoord?.lng ?? fallbackLng;
+    const initZoom = initialCoord ? 16 : 14;
+
+    const map = L.map(container, {
+      center: [initLat, initLng],
+      zoom: initZoom,
+      zoomControl: true,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      markerZoomAnimation: false,
+    });
+    mapInstanceRef.current = map;
+
+    const pinIcon = L.divIcon({
+      className: 'modal-store-preview-pin-wrap',
+      html: `<div class="modal-store-preview-pin" aria-hidden="true"><span></span></div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 26],
+    });
+
+    const commitPoint = (lat: number, lng: number) => {
+      const activeStore = storeNameRef.current;
+      if (!activeStore) return;
+      const roundedLat = Math.round(lat * 1e6) / 1e6;
+      const roundedLng = Math.round(lng * 1e6) / 1e6;
+      const typedAddress = addressInputRef.current.trim();
+      const nextCoord: StoredStoreCoordinate = {
+        lat: roundedLat,
+        lng: roundedLng,
+        address: typedAddress || `${roundedLat.toFixed(5)}, ${roundedLng.toFixed(5)}`,
+        displayName: activeStore,
+        source: 'picker',
+      };
+      saveStoreCoordinate(activeStore, nextCoord);
+      setSavedCoord(nextCoord);
+      setStatusType('success');
+      setStatusMessage(
+        `¡Punto exacto guardado! (${roundedLat.toFixed(5)}, ${roundedLng.toFixed(5)})`
+      );
+      onLocationSavedRef.current();
+    };
+
+    const placeOrMoveMarker = (lat: number, lng: number, label: string) => {
+      if (markerRef.current) {
+        markerRef.current.setLatLng([lat, lng]);
+        markerRef.current.setTooltipContent(label);
+      } else {
+        const m = L.marker([lat, lng], {
+          icon: pinIcon,
+          draggable: true,
+        })
+          .bindTooltip(label, {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -24],
+            className: 'modal-store-preview-tooltip',
+          })
+          .addTo(map);
+        m.on('dragend', () => {
+          const pos = m.getLatLng();
+          commitPoint(pos.lat, pos.lng);
+        });
+        markerRef.current = m;
       }
     };
-  }, [storeName, currentCoord]);
+
+    if (initialCoord) {
+      placeOrMoveMarker(initialCoord.lat, initialCoord.lng, storeName);
+    }
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      const activeStore = storeNameRef.current;
+      if (!activeStore) return;
+      placeOrMoveMarker(e.latlng.lat, e.latlng.lng, activeStore);
+      commitPoint(e.latlng.lat, e.latlng.lng);
+    });
+
+    const invalidate = () => {
+      if (disposed || !mapInstanceRef.current) return;
+      const el = mapInstanceRef.current.getContainer();
+      if (!el || !el.isConnected || el.clientWidth <= 0 || el.clientHeight <= 0) return;
+      mapInstanceRef.current.invalidateSize({ animate: false });
+    };
+
+    const rafId = requestAnimationFrame(invalidate);
+    const t1 = window.setTimeout(invalidate, 80);
+    const t2 = window.setTimeout(invalidate, 260);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      if (mapInstanceRef.current) {
+        try {
+          mapInstanceRef.current.stop();
+          mapInstanceRef.current.remove();
+        } catch {
+          // Ignorar errores si el nodo ya fue desmontado
+        }
+        mapInstanceRef.current = null;
+      }
+      markerRef.current = null;
+      tileLayerRef.current = null;
+    };
+  }, [storeName, origin?.lat, origin?.lng]);
+
+  // Sincronizar mosaicos del mini-mapa con tema claro / oscuro
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    if (tileLayerRef.current) {
+      tileLayerRef.current.remove();
+      tileLayerRef.current = null;
+    }
+
+    if (theme === 'dark') {
+      tileLayerRef.current = L.tileLayer(
+        'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+        {
+          attribution: '&copy; OpenStreetMap &copy; CARTO',
+          subdomains: 'abcd',
+          maxZoom: 19,
+        }
+      ).addTo(map);
+    } else {
+      tileLayerRef.current = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap',
+        maxZoom: 19,
+      }).addTo(map);
+    }
+  }, [theme, storeName]);
+
+  // Sincronizar marcador y vista del mini-mapa cuando cambia savedCoord (por búsqueda o reset)
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !storeName) return;
+
+    if (savedCoord) {
+      const pinIcon = L.divIcon({
+        className: 'modal-store-preview-pin-wrap',
+        html: `<div class="modal-store-preview-pin" aria-hidden="true"><span></span></div>`,
+        iconSize: [28, 28],
+        iconAnchor: [14, 26],
+      });
+
+      if (markerRef.current) {
+        markerRef.current.setLatLng([savedCoord.lat, savedCoord.lng]);
+        markerRef.current.setTooltipContent(storeName);
+      } else {
+        const m = L.marker([savedCoord.lat, savedCoord.lng], {
+          icon: pinIcon,
+          draggable: true,
+        })
+          .bindTooltip(storeName, {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -24],
+            className: 'modal-store-preview-tooltip',
+          })
+          .addTo(map);
+        m.on('dragend', () => {
+          const pos = m.getLatLng();
+          const roundedLat = Math.round(pos.lat * 1e6) / 1e6;
+          const roundedLng = Math.round(pos.lng * 1e6) / 1e6;
+          const typedAddress = addressInputRef.current.trim();
+          const nextCoord: StoredStoreCoordinate = {
+            lat: roundedLat,
+            lng: roundedLng,
+            address: typedAddress || `${roundedLat.toFixed(5)}, ${roundedLng.toFixed(5)}`,
+            displayName: storeName,
+            source: 'picker',
+          };
+          saveStoreCoordinate(storeName, nextCoord);
+          setSavedCoord(nextCoord);
+          setStatusType('success');
+          setStatusMessage(
+            `¡Punto exacto guardado! (${roundedLat.toFixed(5)}, ${roundedLng.toFixed(5)})`
+          );
+          onLocationSavedRef.current();
+        });
+        markerRef.current = m;
+      }
+
+      map.invalidateSize({ animate: false });
+      map.setView([savedCoord.lat, savedCoord.lng], 17, { animate: false });
+    } else {
+      if (markerRef.current) {
+        markerRef.current.remove();
+        markerRef.current = null;
+      }
+      const fallbackLat = origin?.lat ?? DEFAULT_ORIGIN.lat;
+      const fallbackLng = origin?.lng ?? DEFAULT_ORIGIN.lng;
+      map.setView([fallbackLat, fallbackLng], 14, { animate: false });
+    }
+  }, [savedCoord, storeName, origin?.lat, origin?.lng]);
 
   if (!storeName) return null;
 
   const handleSearchAndSave = async () => {
-    if (!addressInput.trim()) return;
+    const query = addressInput.trim();
+    if (!query) return;
     setLoading(true);
-    setStatusMessage('Buscando coordenadas...');
-    const result = await geocodeAddress(addressInput.trim());
+    setStatusType('info');
+    setStatusMessage('Buscando coordenadas exactas...');
+    const result = await geocodeAddress(query);
     setLoading(false);
 
     if (result && result.lat && result.lng) {
-      saveStoreCoordinate(storeName, {
+      const nextCoord: StoredStoreCoordinate = {
         lat: result.lat,
         lng: result.lng,
-        address: result.address || addressInput.trim(),
+        address: result.address || query,
         displayName: storeName,
         source: 'manual',
-      });
-      setStatusMessage('¡Ubicación guardada con éxito!');
+      };
+      saveStoreCoordinate(storeName, nextCoord);
+      setSavedCoord(nextCoord);
+      setAddressInput(nextCoord.address || query);
+      setStatusType('success');
+      setStatusMessage(
+        '¡Ubicación encontrada y guardada! Verifica abajo en el mapa si es la esquina exacta (puedes arrastrar el pin o hacer clic para ajustarla).'
+      );
       onLocationSaved();
-      closeTimeoutRef.current = setTimeout(onClose, 800);
     } else {
-      setStatusMessage('No se pudo encontrar la dirección. Intenta seleccionarla en el mapa.');
+      setStatusType('error');
+      setStatusMessage(
+        'No se encontró esa dirección. Puedes marcarla haciendo clic en el mapa de abajo o en "Elegir en el mapa".'
+      );
     }
   };
 
   const handleResetLocation = () => {
     removeStoreCoordinate(storeName);
+    setSavedCoord(undefined);
+    setAddressInput('');
+    setStatusType('info');
+    setStatusMessage('Ubicación restablecida a los valores automáticos por defecto.');
     onLocationSaved();
-    onClose();
   };
 
   const handlePickOnMap = () => {
     onClose();
     onStartMapPicker(storeName);
   };
+
+  const googleMapsUrl = savedCoord
+    ? `https://www.google.com/maps/search/?api=1&query=${savedCoord.lat},${savedCoord.lng}`
+    : null;
 
   return (
     <div
@@ -102,7 +349,7 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card" ref={modalCardRef}>
+      <div className="modal-card modal-card-store-location" ref={modalCardRef}>
         <div className="modal-header">
           <div className="modal-title-wrap">
             <MapPin size={20} aria-hidden="true" />
@@ -121,7 +368,7 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
 
         <div className="modal-body">
           <p className="modal-desc">
-            Indica la dirección precisa de este comercio o márcalo directamente en el mapa para ubicarlo con total exactitud:
+            Indica la dirección precisa de este comercio o verifica y ajusta el pin directamente en el mapa:
           </p>
 
           <div className="input-group">
@@ -146,20 +393,54 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
           </div>
 
           <div className="modal-coords-status" id="modal-current-coords-text">
-            {currentCoord ? (
-              <span style={{ color: 'var(--success)', fontSize: '13px' }}>
-                Coordenadas actuales: {currentCoord.lat.toFixed(5)}, {currentCoord.lng.toFixed(5)}
-              </span>
+            {savedCoord ? (
+              <div className="modal-coords-row">
+                <span className="tabular-nums" style={{ color: 'var(--success)', fontSize: '13px', fontWeight: 600 }}>
+                  Coordenadas actuales: {savedCoord.lat.toFixed(5)}, {savedCoord.lng.toFixed(5)}
+                </span>
+                {googleMapsUrl && (
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="modal-gmaps-link"
+                    title="Verificar punto en Google Maps"
+                  >
+                    <ExternalLink size={12} aria-hidden="true" />
+                    <span>Ver en Google Maps</span>
+                  </a>
+                )}
+              </div>
             ) : (
               <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>
-                Ubicación automática por defecto.
+                Sin coordenadas exactas guardadas aún. Busca una dirección o haz clic en el mapa.
               </span>
             )}
             {statusMessage && (
-              <div style={{ marginTop: '6px', fontSize: '13px', fontWeight: 500 }}>
+              <div
+                className={`modal-status-msg is-${statusType}`}
+                role="status"
+                aria-live="polite"
+              >
                 {statusMessage}
               </div>
             )}
+          </div>
+
+          {/* Vista previa interactiva del mapa dentro del modal */}
+          <div className="modal-map-preview-section">
+            <div className="modal-map-preview-hint">
+              <Crosshair size={13} aria-hidden="true" />
+              <span>
+                Haz clic en el mapa o arrastra el pin para confirmar la ubicación exacta
+              </span>
+            </div>
+            <div
+              ref={mapContainerRef}
+              className="modal-map-preview-canvas"
+              role="region"
+              aria-label={`Mapa interactivo de ubicación para ${storeName}`}
+            />
           </div>
 
           <div className="modal-actions-grid">

@@ -38,6 +38,8 @@ import {
 import {
   saveStoredOrigin,
   saveStoredTripsData,
+  loadStoredCoordinates,
+  normalizeStoreKey,
   formatSkuCode,
 } from '../utils/storage';
 import { formatMoney, formatNumber } from '../utils/formatters';
@@ -254,16 +256,38 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
     };
   }, []);
 
-  // Update map click listener when pickerStore changes
+  // Update map click listener and focus store when pickerStore changes
   useEffect(() => {
-    if (!mapRef.current) return;
-    mapRef.current.off('click');
-    mapRef.current.on('click', (e: L.LeafletMouseEvent) => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.off('click');
+    map.on('click', (e: L.LeafletMouseEvent) => {
       if (pickerStore) {
         onCoordPicked(pickerStore, e.latlng.lat, e.latlng.lng);
       }
     });
-  }, [pickerStore, onCoordPicked]);
+
+    if (pickerStore) {
+      const stored = loadStoredCoordinates();
+      const targetCoord = stored[normalizeStoreKey(pickerStore)];
+      const matchedStop = routeResult.allStops.find(
+        (s) => normalizeStoreKey(s.storeName) === normalizeStoreKey(pickerStore)
+      );
+      const focusLat = targetCoord?.lat ?? matchedStop?.lat ?? origin.lat;
+      const focusLng = targetCoord?.lng ?? matchedStop?.lng ?? origin.lng;
+      const focusZoom = targetCoord || matchedStop ? 16 : 15;
+
+      const timer = window.setTimeout(() => {
+        if (!mapRef.current || mapRef.current !== map) return;
+        const container = map.getContainer();
+        if (!container || !container.isConnected) return;
+        map.invalidateSize({ animate: false });
+        map.setView([focusLat, focusLng], focusZoom, { animate: false });
+      }, 90);
+
+      return () => window.clearTimeout(timer);
+    }
+  }, [pickerStore, onCoordPicked, origin.lat, origin.lng, routeResult.allStops]);
 
   // Capa de mosaicos adaptativa al tema (Claro: OpenStreetMap | Oscuro: CARTO Dark Matter con fallback OSM)
   useEffect(() => {
@@ -427,12 +451,16 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
 
     mapRef.current.invalidateSize({ animate: false });
 
+    if (pickerStore) {
+      return;
+    }
+
     if (displayedStops.length > 0) {
       mapRef.current.fitBounds(bounds, { padding: [54, 54], maxZoom: 16, animate: false });
     } else {
       mapRef.current.setView([origin.lat, origin.lng], 14, { animate: false });
     }
-  }, [displayedStops, orderedIndexMap, origin]);
+  }, [displayedStops, orderedIndexMap, origin, pickerStore]);
 
   // Efecto 2: Polilínea de ruta OSRM o fallback urbano (no destruye marcadores)
   useEffect(() => {
@@ -470,14 +498,14 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
         lineCap: 'round',
       }).addTo(mapRef.current);
 
-      if (isRealStreets && mapRef.current.getContainer()?.isConnected) {
+      if (isRealStreets && !pickerStore && mapRef.current.getContainer()?.isConnected) {
         const bounds = L.latLngBounds([L.latLng(origin.lat, origin.lng)]);
         displayedStops.forEach((stop) => bounds.extend([stop.lat, stop.lng]));
         activePolylineCoords.forEach(([lat, lng]) => bounds.extend([lat, lng]));
         mapRef.current.fitBounds(bounds, { padding: [54, 54], maxZoom: 16, animate: false });
       }
     }
-  }, [osrmRoute, fallbackCoords, displayedStops, origin.lat, origin.lng, theme]);
+  }, [osrmRoute, fallbackCoords, displayedStops, origin.lat, origin.lng, theme, pickerStore]);
 
   // Set Manual Origin
   const handleSetManualOrigin = async () => {
@@ -1277,7 +1305,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
         <div
           id="map-container"
           ref={mapContainerRef}
-          className="map-view-container"
+          className={`map-view-container ${pickerStore ? 'is-picking' : ''}`}
           role="region"
           aria-label="Mapa interactivo con la ruta de compras"
         >

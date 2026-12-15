@@ -792,6 +792,12 @@
 }
 
 /* Picker Banner */
+.map-view-container.is-picking,
+.map-view-container.is-picking .leaflet-grab,
+.map-view-container.is-picking .leaflet-interactive {
+  cursor: crosshair !important;
+}
+
 .map-picker-banner {
   position: absolute;
   top: 14px;

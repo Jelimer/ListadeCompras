@@ -150,6 +150,9 @@ export const App: React.FC = () => {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => loadStoredTheme());
   const [layoutMode, setLayoutMode] = useState<'list' | 'grid'>(() => loadStoredLayout());
   const [currentView, setCurrentView] = useState<ViewType>('list');
+  const currentViewRef = useRef<ViewType>(currentView);
+  currentViewRef.current = currentView;
+  const pickerReturnViewRef = useRef<ViewType | null>(null);
   const [locationOrder, setLocationOrder] = useState<string[]>(() => loadStoredLocationOrder());
   const locationOrderRef = useRef<string[]>(locationOrder);
   locationOrderRef.current = locationOrder;
@@ -1113,11 +1116,20 @@ export const App: React.FC = () => {
   }, []);
 
   const handleStartMapPicker = useCallback((store: string) => {
+    if (currentViewRef.current !== 'map') {
+      pickerReturnViewRef.current = currentViewRef.current;
+    }
     setPickerStore(store);
+    setCurrentView('map');
   }, []);
 
   const handleCancelPicker = useCallback(() => {
     setPickerStore(null);
+    const returnView = pickerReturnViewRef.current;
+    pickerReturnViewRef.current = null;
+    if (returnView && returnView !== 'map') {
+      setCurrentView(returnView);
+    }
   }, []);
 
   const handleLocationSaved = useCallback(() => {
@@ -1126,16 +1138,35 @@ export const App: React.FC = () => {
 
   // Map Picker coordinates picked callback
   const handleCoordPicked = useCallback((storeName: string, lat: number, lng: number) => {
+    const roundedLat = Math.round(lat * 1e6) / 1e6;
+    const roundedLng = Math.round(lng * 1e6) / 1e6;
+    const existingCoord = loadStoredCoordinates()[normalizeStoreKey(storeName)];
+    const preservedAddress =
+      existingCoord?.address && !/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(existingCoord.address.trim())
+        ? existingCoord.address
+        : `${roundedLat.toFixed(5)}, ${roundedLng.toFixed(5)}`;
+
     saveStoreCoordinate(storeName, {
-      lat: Math.round(lat * 1e6) / 1e6,
-      lng: Math.round(lng * 1e6) / 1e6,
+      lat: roundedLat,
+      lng: roundedLng,
       displayName: storeName,
-      address: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+      address: preservedAddress,
       source: 'picker',
     });
     setPickerStore(null);
     setOrigin(refreshOrigin());
     setCoordsRevision((c) => c + 1);
+
+    const returnView = pickerReturnViewRef.current;
+    pickerReturnViewRef.current = null;
+    if (returnView && returnView !== 'map') {
+      setCurrentView(returnView);
+    }
+
+    setImportFeedback({
+      type: 'success',
+      message: `Ubicación de "${storeName}" fijada en el mapa (${roundedLat.toFixed(5)}, ${roundedLng.toFixed(5)}).`,
+    });
   }, []);
 
   // Detección compartida de grupos de duplicados para NavigationTabs y ManageView
@@ -1582,6 +1613,8 @@ export const App: React.FC = () => {
           <Suspense fallback={null}>
             <ModalEditStoreLocation
               storeName={editStoreModalName}
+              origin={origin}
+              theme={theme}
               onClose={handleCloseEditStore}
               onStartMapPicker={handleStartMapPicker}
               onLocationSaved={handleLocationSaved}

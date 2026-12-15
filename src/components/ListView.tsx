@@ -1127,6 +1127,439 @@ export const CardQuickAddForm: React.FC<CardQuickAddFormProps> = React.memo(({
 });
 CardQuickAddForm.displayName = 'CardQuickAddForm';
 
+const EMPTY_STORE_ITEMS: ShoppingItem[] = [];
+
+interface StoreInlineSearchAddProps {
+  storeName: string;
+  storeAllItems: ShoppingItem[];
+  catalogProducts: CatalogProductSuggestion[];
+  findItemById: (id: string) => ShoppingItem | undefined;
+  onAddItem: (item: Omit<ShoppingItem, 'id' | 'timestamp' | 'updatedAt'>) => void;
+  onUpdateItem: (id: string, updates: Partial<ShoppingItem>) => void;
+  onStepQuantity: (item: ShoppingItem, delta: number) => void;
+  onPromoteStoreToTop: (storeName: string) => void;
+}
+
+const StoreInlineSearchAdd: React.FC<StoreInlineSearchAddProps> = React.memo(({
+  storeName,
+  storeAllItems,
+  catalogProducts,
+  findItemById,
+  onAddItem,
+  onUpdateItem,
+  onStepQuantity,
+  onPromoteStoreToTop,
+}) => {
+  const [query, setQuery] = useState('');
+  const [isOpen, setIsOpen] = useState(false);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flashFeedback = useCallback((msg: string) => {
+    setFeedback(msg);
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const trimmedQuery = query.trim();
+  const normQuery = useMemo(() => normalizeLocKey(trimmedQuery), [trimmedQuery]);
+  const cleanSkuQuery = normQuery.replace(/^#/, '');
+  const normStoreKey = useMemo(() => normalizeLocKey(storeName), [storeName]);
+
+  const storeMatches = useMemo(() => {
+    if (!normQuery) return [];
+    return storeAllItems
+      .filter((it) => {
+        const normName = normalizeLocKey(it.name);
+        const skuFull = (it.skuCode || formatSkuCode(it.seqNumber || 1)).toLowerCase();
+        const skuDigits = skuFull.replace('#', '');
+        return (
+          normName.includes(normQuery) ||
+          skuFull.includes(normQuery) ||
+          (cleanSkuQuery.length > 0 && skuDigits.includes(cleanSkuQuery))
+        );
+      })
+      .sort((a, b) => {
+        const na = normalizeLocKey(a.name);
+        const nb = normalizeLocKey(b.name);
+        const exactA = na === normQuery;
+        const exactB = nb === normQuery;
+        if (exactA !== exactB) return exactA ? -1 : 1;
+        const startsA = na.startsWith(normQuery);
+        const startsB = nb.startsWith(normQuery);
+        if (startsA !== startsB) return startsA ? -1 : 1;
+        if (a.completed !== b.completed) return a.completed ? 1 : -1;
+        return na.localeCompare(nb, 'es');
+      })
+      .slice(0, 6);
+  }, [storeAllItems, normQuery, cleanSkuQuery]);
+
+  const hasExactStoreMatch = useMemo(() => {
+    if (!normQuery) return false;
+    return storeAllItems.some((it) => normalizeLocKey(it.name) === normQuery);
+  }, [storeAllItems, normQuery]);
+
+  const otherStoreMatches = useMemo(() => {
+    if (!normQuery) return [];
+    const storeNamesSet = new Set(storeMatches.map((m) => normalizeLocKey(m.name)));
+    return catalogProducts
+      .filter((prod) => {
+        if (normalizeLocKey(prod.location) === normStoreKey) return false;
+        if (storeNamesSet.has(prod.normName)) return false;
+        const skuFull = prod.skuCode.toLowerCase();
+        const skuDigits = skuFull.replace('#', '');
+        return (
+          prod.normName.includes(normQuery) ||
+          skuFull.includes(normQuery) ||
+          (cleanSkuQuery.length > 0 && skuDigits.includes(cleanSkuQuery))
+        );
+      })
+      .slice(0, 3);
+  }, [catalogProducts, storeMatches, normStoreKey, normQuery, cleanSkuQuery]);
+
+  const canCreateNew = trimmedQuery.length > 0 && !hasExactStoreMatch;
+
+  type DropdownAction =
+    | { kind: 'create' }
+    | { kind: 'store'; item: ShoppingItem }
+    | { kind: 'other'; suggestion: CatalogProductSuggestion };
+
+  const actions = useMemo<DropdownAction[]>(() => {
+    const list: DropdownAction[] = [];
+    if (storeMatches.length === 0 && canCreateNew) {
+      list.push({ kind: 'create' });
+    }
+    storeMatches.forEach((item) => list.push({ kind: 'store', item }));
+    if (storeMatches.length > 0 && canCreateNew) {
+      list.push({ kind: 'create' });
+    }
+    otherStoreMatches.forEach((suggestion) => list.push({ kind: 'other', suggestion }));
+    return list;
+  }, [storeMatches, canCreateNew, otherStoreMatches]);
+
+  const handleCreateNew = useCallback(() => {
+    if (!trimmedQuery) return;
+    onAddItem({
+      name: trimmedQuery,
+      quantity: 1,
+      unitPrice: 0,
+      location: storeName,
+      category: 'General',
+      completed: false,
+    });
+    onPromoteStoreToTop(storeName);
+    setQuery('');
+    setIsOpen(false);
+    setHighlightIdx(0);
+    flashFeedback('✓ Agregado');
+  }, [trimmedQuery, onAddItem, storeName, onPromoteStoreToTop, flashFeedback]);
+
+  const handleSelectStoreItem = useCallback(
+    (item: ShoppingItem) => {
+      if (item.completed) {
+        onUpdateItem(item.id, {
+          completed: false,
+          timestamp: Date.now(),
+        });
+        onPromoteStoreToTop(storeName);
+        flashFeedback('✓ Reactivado');
+      } else {
+        onStepQuantity(item, 1);
+        onPromoteStoreToTop(storeName);
+        flashFeedback('✓ +1 un.');
+      }
+      setQuery('');
+      setIsOpen(false);
+      setHighlightIdx(0);
+    },
+    [onUpdateItem, onStepQuantity, onPromoteStoreToTop, storeName, flashFeedback]
+  );
+
+  const handleBringOtherItem = useCallback(
+    (sug: CatalogProductSuggestion) => {
+      const targetInList = findItemById(sug.id);
+      if (targetInList) {
+        onUpdateItem(targetInList.id, {
+          location: storeName,
+          completed: false,
+          timestamp: Date.now(),
+        });
+      } else {
+        onAddItem({
+          name: sug.name,
+          quantity: 1,
+          unitPrice: sug.unitPrice || 0,
+          location: storeName,
+          category: sug.category || 'General',
+          completed: false,
+        });
+      }
+      onPromoteStoreToTop(storeName);
+      setQuery('');
+      setIsOpen(false);
+      setHighlightIdx(0);
+      flashFeedback('✓ Traído aquí');
+    },
+    [findItemById, onUpdateItem, onAddItem, storeName, onPromoteStoreToTop, flashFeedback]
+  );
+
+  const executeAction = useCallback(
+    (action: DropdownAction | undefined) => {
+      if (!action) return;
+      if (action.kind === 'create') handleCreateNew();
+      else if (action.kind === 'store') handleSelectStoreItem(action.item);
+      else handleBringOtherItem(action.suggestion);
+    },
+    [handleCreateNew, handleSelectStoreItem, handleBringOtherItem]
+  );
+
+  const showDropdown = isOpen && trimmedQuery.length > 0;
+  let runningIdx = 0;
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`store-inline-search-wrap ${showDropdown ? 'is-open' : ''}`}
+      draggable={false}
+      onDragStart={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onBlur={(e) => {
+        if (wrapRef.current && !wrapRef.current.contains(e.relatedTarget as Node)) {
+          setIsOpen(false);
+        }
+      }}
+    >
+      <div className="store-inline-search-box">
+        <Search size={13} className="store-inline-search-icon" aria-hidden="true" />
+        <input
+          type="text"
+          className="store-inline-search-input"
+          placeholder={`Buscar o agregar en ${storeName}...`}
+          aria-label={`Buscar si un producto ya existe en ${storeName} o agregarlo`}
+          autoComplete="off"
+          value={query}
+          onFocus={() => {
+            if (query.trim().length > 0) setIsOpen(true);
+          }}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setIsOpen(e.target.value.trim().length > 0);
+            setHighlightIdx(0);
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setIsOpen(false);
+              setQuery('');
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (actions.length > 0) {
+                setIsOpen(true);
+                setHighlightIdx((prev) => (prev + 1) % actions.length);
+              }
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              if (actions.length > 0) {
+                setIsOpen(true);
+                setHighlightIdx((prev) => (prev <= 0 ? actions.length - 1 : prev - 1));
+              }
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              if (actions.length > 0) {
+                executeAction(actions[highlightIdx] || actions[0]);
+              } else if (canCreateNew) {
+                handleCreateNew();
+              }
+            }
+          }}
+        />
+        {query && (
+          <button
+            type="button"
+            className="store-inline-search-clear"
+            aria-label={`Limpiar búsqueda en ${storeName}`}
+            title="Limpiar"
+            onClick={() => {
+              setQuery('');
+              setIsOpen(false);
+            }}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        )}
+        {feedback && !query && (
+          <span className="store-inline-search-feedback" role="status" aria-live="polite">
+            {feedback}
+          </span>
+        )}
+      </div>
+
+      {showDropdown && (
+        <div
+          className="store-inline-search-dropdown"
+          role="listbox"
+          aria-label={`Resultados en ${storeName}`}
+        >
+          <div
+            className={`store-inline-dropdown-status ${
+              storeMatches.length > 0 ? 'is-found' : 'is-missing'
+            }`}
+          >
+            {storeMatches.length > 0 ? (
+              <span>
+                Ya cargado en <strong>{storeName}</strong> ({storeMatches.length})
+              </span>
+            ) : (
+              <span>
+                No está en <strong>{storeName}</strong> · Pulsa Enter para agregar
+              </span>
+            )}
+          </div>
+
+          {storeMatches.length === 0 && canCreateNew && (() => {
+            const idx = runningIdx++;
+            return (
+              <button
+                type="button"
+                role="option"
+                aria-selected={highlightIdx === idx}
+                className={`store-inline-add-btn ${highlightIdx === idx ? 'is-highlighted' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleCreateNew();
+                }}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>
+                  Agregar <strong>&ldquo;{trimmedQuery}&rdquo;</strong> a {storeName}
+                </span>
+              </button>
+            );
+          })()}
+
+          {storeMatches.map((it) => {
+            const idx = runningIdx++;
+            const CatIcon = getCategoryIcon(it.category);
+            const sku = it.skuCode || formatSkuCode(it.seqNumber || 1);
+            return (
+              <button
+                key={it.id}
+                type="button"
+                role="option"
+                aria-selected={highlightIdx === idx}
+                className={`store-inline-match-row ${highlightIdx === idx ? 'is-highlighted' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelectStoreItem(it);
+                }}
+              >
+                <div className="store-inline-match-left">
+                  <span className="item-sku-code tabular-nums">{sku}</span>
+                  <CatIcon size={13} className="store-inline-match-icon" aria-hidden="true" />
+                  <span className="store-inline-match-name">{it.name}</span>
+                </div>
+                <div className="store-inline-match-right">
+                  {it.unitPrice > 0 && (
+                    <span className="store-inline-match-price tabular-nums">
+                      {formatMoney(it.unitPrice)}
+                    </span>
+                  )}
+                  <span
+                    className={`sug-status-badge ${it.completed ? 'is-completed' : 'is-pending'}`}
+                  >
+                    {it.completed ? '✓ Comprado' : `⏳ ${formatNumber(it.quantity)} un.`}
+                  </span>
+                  <span className="store-inline-match-action">
+                    {it.completed ? 'Reactivar' : '+1'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+
+          {storeMatches.length > 0 && canCreateNew && (() => {
+            const idx = runningIdx++;
+            return (
+              <button
+                type="button"
+                role="option"
+                aria-selected={highlightIdx === idx}
+                className={`store-inline-add-btn is-secondary-add ${
+                  highlightIdx === idx ? 'is-highlighted' : ''
+                }`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleCreateNew();
+                }}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>
+                  Agregar nuevo <strong>&ldquo;{trimmedQuery}&rdquo;</strong> a {storeName}
+                </span>
+              </button>
+            );
+          })()}
+
+          {otherStoreMatches.length > 0 && (
+            <>
+              <div className="store-inline-dropdown-divider">
+                En otros comercios (reutilizar #ID)
+              </div>
+              {otherStoreMatches.map((sug) => {
+                const idx = runningIdx++;
+                return (
+                  <button
+                    key={sug.id}
+                    type="button"
+                    role="option"
+                    aria-selected={highlightIdx === idx}
+                    className={`store-inline-match-row is-other-store ${
+                      highlightIdx === idx ? 'is-highlighted' : ''
+                    }`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleBringOtherItem(sug);
+                    }}
+                  >
+                    <div className="store-inline-match-left">
+                      <span className="item-sku-code tabular-nums">{sug.skuCode}</span>
+                      <span className="store-inline-match-name">{sug.name}</span>
+                      <span className="store-inline-other-loc">en {sug.location}</span>
+                    </div>
+                    <span className="store-inline-match-action">Traer aquí</span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+StoreInlineSearchAdd.displayName = 'StoreInlineSearchAdd';
+
 export interface StoreGroupCardProps {
   group: {
     location: string;
@@ -1135,6 +1568,7 @@ export interface StoreGroupCardProps {
     pendingCount: number;
     completedCount: number;
   };
+  storeAllItems: ShoppingItem[];
   groupIdx: number;
   totalGroups: number;
   isCollapsed: boolean;
@@ -1172,6 +1606,7 @@ export interface StoreGroupCardProps {
 export const StoreGroupCard = React.memo<StoreGroupCardProps>(
   ({
     group,
+    storeAllItems,
     groupIdx,
     totalGroups,
     isCollapsed,
@@ -1257,6 +1692,16 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
               {formatNumber(group.pendingCount, 0)}{' '}
               {group.pendingCount === 1 ? 'pendiente' : 'pendientes'}
             </span>
+            <StoreInlineSearchAdd
+              storeName={group.location}
+              storeAllItems={storeAllItems}
+              catalogProducts={catalogProducts}
+              findItemById={findItemById}
+              onAddItem={onAddItem}
+              onUpdateItem={onUpdateItem}
+              onStepQuantity={onStepQuantity}
+              onPromoteStoreToTop={onPromoteStoreToTop}
+            />
           </div>
 
           <div className="location-actions" onClick={(e) => e.stopPropagation()}>
@@ -1473,10 +1918,15 @@ export const StoreGroupCard = React.memo<StoreGroupCardProps>(
       }
     }
 
-    if (next.isQuickAddOpen) {
-      if (prev.catalogProducts !== next.catalogProducts || prev.findItemById !== next.findItemById) {
-        return false;
+    if (prev.storeAllItems !== next.storeAllItems) {
+      if (prev.storeAllItems.length !== next.storeAllItems.length) return false;
+      for (let i = 0; i < prev.storeAllItems.length; i++) {
+        if (prev.storeAllItems[i] !== next.storeAllItems[i]) return false;
       }
+    }
+
+    if (prev.catalogProducts !== next.catalogProducts || prev.findItemById !== next.findItemById) {
+      return false;
     }
 
     if (prev.onToggleGroupCollapse !== next.onToggleGroupCollapse) return false;
@@ -2199,6 +2649,19 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     setHideEmptyStores(checked);
     saveStoredHideEmptyStores(checked);
   }, []);
+
+  // Mapa completo de productos por comercio (pendientes y comprados) para buscador en cabecera de tarjeta
+  const storeAllItemsMap = useMemo(() => {
+    const map = new Map<string, ShoppingItem[]>();
+    for (const it of items) {
+      const loc = (it.location && it.location.trim()) || 'General';
+      const key = normalizeLocKey(loc);
+      const arr = map.get(key);
+      if (arr) arr.push(it);
+      else map.set(key, [it]);
+    }
+    return map;
+  }, [items]);
 
   // Precomputar cadenas normalizadas NFD por item.id para evitar doble normalización en filtrado
   const searchableTextById = useMemo(() => {
@@ -3154,6 +3617,9 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
                     <StoreGroupCard
                       key={group.location}
                       group={group}
+                      storeAllItems={
+                        storeAllItemsMap.get(normalizeLocKey(group.location)) || EMPTY_STORE_ITEMS
+                      }
                       groupIdx={groupIdx}
                       totalGroups={groupedItems.length}
                       isCollapsed={isCollapsed}
