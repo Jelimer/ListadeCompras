@@ -59,6 +59,7 @@ import {
   getTomorrowFullDate,
   isItemScheduledForToday,
   isItemScheduledForTomorrow,
+  isItemScheduledForNextWeek,
   formatShortDayMonth,
 } from '../utils/plannedDates';
 
@@ -2358,8 +2359,8 @@ const AddItemForm: React.FC<AddItemFormProps> = React.memo(({
         <input
           type="text"
           id="storeAddressInput"
-          placeholder="Dirección del local (ej: Av. 3 de Abril 1200)"
-          aria-label="Dirección del local"
+          placeholder="Dirección, Plus Code o coordenadas"
+          aria-label="Dirección del local, Plus Code o coordenadas"
           autoComplete="off"
           value={storeAddress}
           onChange={(e) => {
@@ -2588,7 +2589,7 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     [onUpdateItem]
   );
 
-  // Productos programados para comprar HOY y MAÑANA
+  // Productos programados para comprar HOY, MAÑANA y PRÓXIMA SEMANA
   const todayScheduledItems = useMemo(
     () => items.filter((i) => isItemScheduledForToday(i)),
     [items]
@@ -2599,8 +2600,15 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
     [items]
   );
 
+  const upcomingWeekScheduledItems = useMemo(
+    () => items.filter((i) => isItemScheduledForNextWeek(i)),
+    [items]
+  );
+
   const hasRoutePanelItems =
-    todayScheduledItems.length > 0 || tomorrowScheduledItems.length > 0;
+    todayScheduledItems.length > 0 ||
+    tomorrowScheduledItems.length > 0 ||
+    upcomingWeekScheduledItems.length > 0;
 
   // Editing item state (almacena el ID del ítem en edición inline)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -3664,6 +3672,7 @@ export const ListView: React.FC<ListViewProps> = React.memo(({
               <TodayRouteSidePanel
                 todayItems={todayScheduledItems}
                 tomorrowItems={tomorrowScheduledItems}
+                upcomingWeekItems={upcomingWeekScheduledItems}
                 origin={origin}
                 coordsVersion={coordsVersion}
                 onToggleCompleted={onToggleCompleted}

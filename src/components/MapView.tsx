@@ -788,7 +788,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
                 <input
                   type="text"
                   id="manual-origin-input"
-                  placeholder="Ej: Plaza 25 de Mayo, Corrientes..."
+                  placeholder="Calle, Plus Code (ej: G5J9+8P) o coordenadas..."
                   aria-label="Punto de partida manual"
                   autoComplete="off"
                   value={manualOriginText}

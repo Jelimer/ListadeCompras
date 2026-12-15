@@ -22,8 +22,10 @@ import {
   getTodayDayMonth,
   getTomorrowFullDate,
   getTomorrowDayMonth,
+  getUpcomingWeekDateRangeLabel,
   isItemScheduledForToday,
   isItemScheduledForTomorrow,
+  isItemScheduledForNextWeek,
   formatShortDayMonth,
 } from '../utils/plannedDates';
 
@@ -32,14 +34,17 @@ export {
   getTodayDayMonth,
   getTomorrowFullDate,
   getTomorrowDayMonth,
+  getUpcomingWeekDateRangeLabel,
   isItemScheduledForToday,
   isItemScheduledForTomorrow,
+  isItemScheduledForNextWeek,
   formatShortDayMonth,
 };
 
 interface TodayRouteSidePanelProps {
   todayItems: ShoppingItem[];
   tomorrowItems?: ShoppingItem[];
+  upcomingWeekItems?: ShoppingItem[];
   origin?: RouteOrigin;
   coordsVersion?: number;
   onToggleCompleted: (id: string) => void;
@@ -52,6 +57,7 @@ interface TodayRouteSidePanelProps {
 export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
   todayItems,
   tomorrowItems = [],
+  upcomingWeekItems = [],
   origin: propOrigin,
   coordsVersion = 0,
   onToggleCompleted,
@@ -64,8 +70,10 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
   const [includeTomorrow, setIncludeTomorrow] = useState<boolean>(
     () => todayItems.length === 0 && tomorrowItems.length > 0
   );
+  const [includeUpcomingWeek, setIncludeUpcomingWeek] = useState<boolean>(false);
   const [osrmData, setOsrmData] = useState<OSRMRouteData | null>(null);
   const [tomorrowOsrmData, setTomorrowOsrmData] = useState<OSRMRouteData | null>(null);
+  const [upcomingOsrmData, setUpcomingOsrmData] = useState<OSRMRouteData | null>(null);
   const [focusedStopName, setFocusedStopName] = useState<string | null>(null);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -91,6 +99,13 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
     }
     return calculateOptimalRoute(tomorrowItems, activeOrigin);
   }, [includeTomorrow, tomorrowItems, activeOrigin, coordsVersion]);
+
+  const upcomingWeekRouteResult = useMemo(() => {
+    if (!includeUpcomingWeek || upcomingWeekItems.length === 0) {
+      return calculateOptimalRoute([], activeOrigin);
+    }
+    return calculateOptimalRoute(upcomingWeekItems, activeOrigin);
+  }, [includeUpcomingWeek, upcomingWeekItems, activeOrigin, coordsVersion]);
 
   // Fetch OSRM street geometry for TODAY's route
   useEffect(() => {
@@ -141,6 +156,32 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
       controller.abort();
     };
   }, [includeTomorrow, tomorrowRouteResult]);
+
+  // Fetch OSRM street geometry for UPCOMING WEEK's route when checked
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
+    if (!includeUpcomingWeek || upcomingWeekRouteResult.orderedStops.length === 0) {
+      setUpcomingOsrmData(null);
+      return;
+    }
+
+    fetchOSRMRoute(
+      upcomingWeekRouteResult.origin,
+      upcomingWeekRouteResult.orderedStops,
+      controller.signal
+    ).then((res) => {
+      if (!cancelled) {
+        setUpcomingOsrmData(res);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [includeUpcomingWeek, upcomingWeekRouteResult]);
 
   // Initialize & update Leaflet map with two separate colored routes (HOY vs MAÑANA)
   useEffect(() => {
@@ -341,6 +382,83 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
       }
     }
 
+    // 3. Store markers & separate route for UPCOMING WEEK (Emerald/Teal #059669) when checked
+    if (includeUpcomingWeek && upcomingWeekRouteResult.orderedStops.length > 0) {
+      upcomingWeekRouteResult.orderedStops.forEach((stop, index) => {
+        const stepNum = stop.stepIndex || index + 1;
+        const coordKey = `${stop.lat.toFixed(4)}_${stop.lng.toFixed(4)}`;
+        const isShared = todayStoreCoordsSet.has(coordKey);
+        const markerLat = isShared ? stop.lat - 0.00018 : stop.lat;
+        const markerLng = isShared ? stop.lng - 0.00018 : stop.lng;
+
+        boundsPoints.push([markerLat, markerLng]);
+
+        const allItemsAtStop = [...(stop.pendingItems || []), ...(stop.completedItems || [])];
+        const allCompleted = stop.pendingItems.length === 0 && allItemsAtStop.length > 0;
+
+        const upcomingIcon = L.divIcon({
+          className: 'custom-leaflet-marker',
+          html: `<div class="today-map-pin ${allCompleted ? 'done-pin' : 'upcoming-pin'}">S${stepNum}</div>`,
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+        });
+
+        const itemsHtml = allItemsAtStop
+          .slice(0, 6)
+          .map((it) => {
+            const sku = it.skuCode || formatSkuCode(it.seqNumber || 1);
+            const dateTag = formatShortDayMonth(it.plannedDate);
+            return `<li><span class="tabular-nums">${sku}</span> ${it.name} (${formatNumber(
+              it.quantity
+            )} un.${dateTag ? ` · ${dateTag}` : ''})</li>`;
+          })
+          .join('');
+
+        L.marker([markerLat, markerLng], { icon: upcomingIcon })
+          .bindTooltip(`SEMANA S${stepNum}. ${stop.storeName}`, {
+            permanent: true,
+            direction: isShared ? 'left' : 'top',
+            offset: isShared ? [-14, 0] : [0, -14],
+            className: 'today-map-tooltip tooltip-upcoming-route',
+          })
+          .bindPopup(
+            `<div class="map-popup-box">
+              <strong>SEMANA S${stepNum} · ${stop.storeName}</strong>
+              <div class="map-popup-addr">${stop.address}</div>
+              <ul class="map-popup-list">${itemsHtml}</ul>
+              ${
+                stop.estimatedTotal > 0
+                  ? `<div class="map-popup-footer tabular-nums">Subtotal Semana: ${formatMoney(
+                      stop.estimatedTotal
+                    )}</div>`
+                  : ''
+              }
+            </div>`
+          )
+          .addTo(lg);
+      });
+
+      if (upcomingOsrmData && upcomingOsrmData.coordinates.length > 1) {
+        L.polyline(upcomingOsrmData.coordinates, {
+          color: '#059669',
+          weight: 3.8,
+          dashArray: '5, 7',
+          opacity: 0.9,
+        }).addTo(lg);
+      } else {
+        const fallbackUpcomingLatLngs: [number, number][] = [
+          [activeOrigin.lat, activeOrigin.lng],
+          ...upcomingWeekRouteResult.orderedStops.map((s) => [s.lat, s.lng] as [number, number]),
+        ];
+        L.polyline(fallbackUpcomingLatLngs, {
+          color: '#059669',
+          weight: 3.2,
+          dashArray: '5, 7',
+          opacity: 0.85,
+        }).addTo(lg);
+      }
+    }
+
     const timerId = window.setTimeout(() => {
       if (!mapInstanceRef.current || mapInstanceRef.current !== map) return;
       map.invalidateSize({ animate: false });
@@ -349,6 +467,9 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
           routeResult.orderedStops.find((s) => s.storeName === focusedStopName) ||
           (includeTomorrow
             ? tomorrowRouteResult.orderedStops.find((s) => s.storeName === focusedStopName)
+            : undefined) ||
+          (includeUpcomingWeek
+            ? upcomingWeekRouteResult.orderedStops.find((s) => s.storeName === focusedStopName)
             : undefined);
         if (target) {
           map.setView([target.lat, target.lng], 16, { animate: false });
@@ -373,9 +494,12 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
     activeOrigin,
     routeResult,
     tomorrowRouteResult,
+    upcomingWeekRouteResult,
     osrmData,
     tomorrowOsrmData,
+    upcomingOsrmData,
     includeTomorrow,
+    includeUpcomingWeek,
     isMinimized,
     focusedStopName,
   ]);
@@ -406,6 +530,9 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
       ...(includeTomorrow
         ? tomorrowRouteResult.orderedStops.map((s) => [s.lat, s.lng] as [number, number])
         : []),
+      ...(includeUpcomingWeek
+        ? upcomingWeekRouteResult.orderedStops.map((s) => [s.lat, s.lng] as [number, number])
+        : []),
     ];
     if (pts.length > 1) {
       map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 16, animate: false });
@@ -428,6 +555,13 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
     }, 0);
   }, [tomorrowItems]);
 
+  const totalUpcomingAmount = useMemo(() => {
+    return upcomingWeekItems.reduce((acc, it) => {
+      if (it.completed) return acc;
+      return acc + (Number(it.unitPrice) || 0) * (Number(it.quantity) || 1);
+    }, 0);
+  }, [upcomingWeekItems]);
+
   const totalDistanceKm = osrmData
     ? osrmData.totalDistanceKm
     : routeResult.totalUrbanDistanceKm;
@@ -442,8 +576,16 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
     ? tomorrowOsrmData.totalDurationMinutes
     : tomorrowRouteResult.estimatedDurationMinutes;
 
+  const upcomingDistanceKm = upcomingOsrmData
+    ? upcomingOsrmData.totalDistanceKm
+    : upcomingWeekRouteResult.totalUrbanDistanceKm;
+  const upcomingMinutes = upcomingOsrmData
+    ? upcomingOsrmData.totalDurationMinutes
+    : upcomingWeekRouteResult.estimatedDurationMinutes;
+
   const todayDM = getTodayDayMonth();
   const tomorrowDM = getTomorrowDayMonth();
+  const upcomingWeekRange = getUpcomingWeekDateRangeLabel();
 
   if (isMinimized) {
     return (
@@ -502,18 +644,31 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         </button>
       </div>
 
-      {/* BARRA PARA TILDAR Y COMPARAR EL POSIBLE VIAJE DE "MAÑANA" */}
+      {/* BARRA PARA TILDAR Y COMPARAR MAÑANA Y PRÓXIMOS VIAJES DE LA SEMANA */}
       <div className="today-tomorrow-toggle-bar">
-        <label className="tomorrow-checkbox-label">
-          <input
-            type="checkbox"
-            checked={includeTomorrow}
-            onChange={(e) => setIncludeTomorrow(e.target.checked)}
-          />
-          <span className="tomorrow-checkbox-text">
-            Ver también posible viaje de <strong>Mañana ({tomorrowDM})</strong>
-          </span>
-        </label>
+        <div className="today-toggle-checkboxes">
+          <label className="tomorrow-checkbox-label">
+            <input
+              type="checkbox"
+              checked={includeTomorrow}
+              onChange={(e) => setIncludeTomorrow(e.target.checked)}
+            />
+            <span className="tomorrow-checkbox-text">
+              Ver también posible viaje de <strong>Mañana ({tomorrowDM})</strong>
+            </span>
+          </label>
+
+          <label className="tomorrow-checkbox-label upcoming-checkbox-label">
+            <input
+              type="checkbox"
+              checked={includeUpcomingWeek}
+              onChange={(e) => setIncludeUpcomingWeek(e.target.checked)}
+            />
+            <span className="upcoming-checkbox-text">
+              Ver próximos viajes de la semana <strong>({upcomingWeekRange})</strong>
+            </span>
+          </label>
+        </div>
 
         <div className="route-color-legend tabular-nums">
           <span className="legend-route-pill legend-today">
@@ -527,6 +682,14 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
           >
             <span className="legend-color-dot dot-tomorrow" />
             Mañana ({tomorrowItems.length} prod.)
+          </span>
+          <span
+            className={`legend-route-pill legend-upcoming ${
+              includeUpcomingWeek ? 'is-active' : ''
+            }`}
+          >
+            <span className="legend-color-dot dot-upcoming" />
+            Semana ({upcomingWeekItems.length} prod.)
           </span>
         </div>
       </div>
@@ -588,6 +751,38 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
         </div>
       )}
 
+      {/* Cinta de KPIs de PRÓXIMA SEMANA (visible solo cuando el usuario la tilda) */}
+      {includeUpcomingWeek && (
+        <div className="today-panel-kpis upcoming-panel-kpis tabular-nums">
+          <div className="today-kpi-item">
+            <span className="today-kpi-label upcoming-kpi-label">
+              Paradas Semana ({upcomingWeekRange})
+            </span>
+            <span className="today-kpi-val">
+              {upcomingWeekRouteResult.orderedStops.length}{' '}
+              {upcomingWeekRouteResult.orderedStops.length === 1 ? 'local' : 'locales'} (
+              {upcomingWeekItems.length} prod.)
+            </span>
+          </div>
+          <div className="today-kpi-item">
+            <span className="today-kpi-label upcoming-kpi-label">Trayecto Semana</span>
+            <span className="today-kpi-val">
+              {upcomingDistanceKm > 0
+                ? `${formatNumber(upcomingDistanceKm, 1)} km (~${upcomingMinutes} min)`
+                : upcomingWeekRouteResult.orderedStops.length > 0
+                ? 'Directo'
+                : 'Sin paradas'}
+            </span>
+          </div>
+          <div className="today-kpi-item">
+            <span className="today-kpi-label upcoming-kpi-label">Presupuesto Semana</span>
+            <span className="today-kpi-val upcoming-kpi-money">
+              {formatMoney(totalUpcomingAmount)}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* ARRIBA: Mapa Interactivo con Rutas Separadas por Color (Azul = HOY, Ámbar = MAÑANA) */}
       <div className="today-map-section">
         <div
@@ -631,10 +826,23 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
               <ExternalLink size={11} />
             </a>
           )}
+          {includeUpcomingWeek && upcomingWeekRouteResult.googleMapsUrl && (
+            <a
+              href={upcomingWeekRouteResult.googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-today-map-tool btn-upcoming-gmaps"
+              title="Abrir recorridos de la semana siguiente en Google Maps"
+            >
+              <Navigation size={12} />
+              <span>Maps Semana</span>
+              <ExternalLink size={11} />
+            </a>
+          )}
         </div>
       </div>
 
-      {/* ABAJO: Lista de Paradas y Productos de HOY y (si está tildado) de MAÑANA */}
+      {/* ABAJO: Lista de Paradas y Productos de HOY, MAÑANA y (si está tildado) PRÓXIMA SEMANA */}
       <div className="today-stops-list-section">
         <div className="today-stops-list-header">
           <span>
@@ -642,9 +850,16 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
             {includeTomorrow
               ? ` · Mañana (${tomorrowRouteResult.orderedStops.length})`
               : ''}
+            {includeUpcomingWeek
+              ? ` · Semana (${upcomingWeekRouteResult.orderedStops.length})`
+              : ''}
           </span>
           <span className="today-stops-count tabular-nums">
-            {formatMoney(totalTodayAmount + (includeTomorrow ? totalTomorrowAmount : 0))}
+            {formatMoney(
+              totalTodayAmount +
+                (includeTomorrow ? totalTomorrowAmount : 0) +
+                (includeUpcomingWeek ? totalUpcomingAmount : 0)
+            )}
           </span>
         </div>
 
@@ -900,6 +1115,169 @@ export const TodayRouteSidePanel: React.FC<TodayRouteSidePanelProps> = ({
                                   >
                                     <ArrowRightLeft size={11} />
                                     <span>Pasar a HOY</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn-today-unschedule"
+                                  title="Quitar fecha programada"
+                                  onClick={() => onClearTodayDate(it.id)}
+                                >
+                                  <X size={13} />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* SECCIÓN 3: PRÓXIMOS VIAJES DE LA SEMANA (DESACTIVADA POR DEFECTO) */}
+          {includeUpcomingWeek && (
+            <div className="upcoming-stops-divider-block">
+              <div className="upcoming-stops-banner">
+                <span>Próximos Viajes de la Semana ({upcomingWeekRange})</span>
+                <span className="tabular-nums">
+                  {upcomingWeekRouteResult.orderedStops.length}{' '}
+                  {upcomingWeekRouteResult.orderedStops.length === 1 ? 'parada' : 'paradas'} ·{' '}
+                  {formatMoney(totalUpcomingAmount)}
+                </span>
+              </div>
+
+              {upcomingWeekRouteResult.orderedStops.length === 0 ? (
+                <div className="tomorrow-empty-box">
+                  No hay productos programados para los próximos días ({upcomingWeekRange}).
+                  Asigna una fecha futura en cualquier producto para visualizarlo aquí y en el mapa.
+                </div>
+              ) : (
+                upcomingWeekRouteResult.orderedStops.map((stop, idx) => {
+                  const stepNum = stop.stepIndex || idx + 1;
+                  const legDist =
+                    upcomingOsrmData?.legs?.[idx]?.distanceKm ?? stop.stepUrbanDistanceKm ?? 0;
+                  const legMin =
+                    upcomingOsrmData?.legs?.[idx]?.durationMinutes ?? stop.stepMinutes ?? 0;
+                  const allStopItems = [
+                    ...(stop.pendingItems || []),
+                    ...(stop.completedItems || []),
+                  ];
+                  const isFocused = focusedStopName === stop.storeName;
+
+                  return (
+                    <div
+                      key={`upcoming_${stop.storeName}`}
+                      className={`today-stop-card upcoming-stop-card ${
+                        isFocused ? 'is-focused' : ''
+                      } ${stop.pendingItems.length === 0 ? 'is-stop-done' : ''}`}
+                    >
+                      <div
+                        className="today-stop-card-header upcoming-stop-card-header"
+                        onClick={() =>
+                          setFocusedStopName((prev) =>
+                            prev === stop.storeName ? null : stop.storeName
+                          )
+                        }
+                        role="button"
+                        tabIndex={0}
+                        title="Clic para enfocar este comercio de la semana en el mapa"
+                      >
+                        <div className="today-stop-title-group">
+                          <span className="today-stop-index upcoming-stop-index tabular-nums">
+                            S{stepNum}
+                          </span>
+                          <div className="today-stop-text">
+                            <div className="today-stop-name-row">
+                              <span className="today-stop-name">{stop.storeName}</span>
+                              <span className="route-day-chip chip-upcoming">SEMANA</span>
+                              {stop.estimatedTotal > 0 && (
+                                <span className="today-stop-subtotal upcoming-stop-subtotal tabular-nums">
+                                  {formatMoney(stop.estimatedTotal)}
+                                </span>
+                              )}
+                            </div>
+                            <span className="today-stop-address" title={stop.address}>
+                              {stop.address}
+                              {legDist > 0
+                                ? ` · +${formatNumber(legDist, 1)} km (${legMin} min)`
+                                : ''}
+                            </span>
+                          </div>
+                        </div>
+
+                        {onEditStoreLocation && (
+                          <button
+                            type="button"
+                            className="btn-today-edit-pin"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditStoreLocation(stop.storeName);
+                            }}
+                            title={`Ajustar dirección o coordenadas de ${stop.storeName}`}
+                          >
+                            <MapPin size={13} />
+                          </button>
+                        )}
+                      </div>
+
+                      <ul className="today-stop-items">
+                        {allStopItems.map((it) => {
+                          const sku = it.skuCode || formatSkuCode(it.seqNumber || 1);
+                          const lineTotal =
+                            (Number(it.unitPrice) || 0) * (Number(it.quantity) || 1);
+                          const itemDateShort = formatShortDayMonth(it.plannedDate);
+                          return (
+                            <li
+                              key={it.id}
+                              className={`today-stop-item-row ${it.completed ? 'completed' : ''}`}
+                            >
+                              <label className="today-item-check-label">
+                                <input
+                                  type="checkbox"
+                                  checked={it.completed}
+                                  onChange={() => onToggleCompleted(it.id)}
+                                />
+                                <span className="today-item-sku tabular-nums">{sku}</span>
+                                <span className="today-item-name" title={it.name}>
+                                  {it.name}
+                                </span>
+                                {itemDateShort && (
+                                  <span className="today-item-date-pill tabular-nums">
+                                    {itemDateShort}
+                                  </span>
+                                )}
+                              </label>
+                              <div className="today-item-meta tabular-nums">
+                                <span className="today-item-qty">
+                                  {formatNumber(it.quantity)} un.
+                                </span>
+                                {lineTotal > 0 && (
+                                  <span className="today-stop-subtotal upcoming-stop-subtotal">
+                                    {formatMoney(lineTotal)}
+                                  </span>
+                                )}
+                                {onMoveToToday && (
+                                  <button
+                                    type="button"
+                                    className="btn-move-route-day to-today"
+                                    title={`Adelantar "${it.name}" al viaje de HOY`}
+                                    onClick={() => onMoveToToday(it.id)}
+                                  >
+                                    <ArrowRightLeft size={11} />
+                                    <span>HOY</span>
+                                  </button>
+                                )}
+                                {onMoveToTomorrow && (
+                                  <button
+                                    type="button"
+                                    className="btn-move-route-day to-tomorrow"
+                                    title={`Pasar "${it.name}" al viaje de Mañana (${tomorrowDM})`}
+                                    onClick={() => onMoveToTomorrow(it.id)}
+                                  >
+                                    <span>Mañana</span>
                                   </button>
                                 )}
                                 <button

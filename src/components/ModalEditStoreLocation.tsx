@@ -368,12 +368,12 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
 
         <div className="modal-body">
           <p className="modal-desc">
-            Indica la dirección precisa de este comercio o verifica y ajusta el pin directamente en el mapa:
+            Indica la calle y altura, un <strong>Plus Code</strong> de Google Maps o coordenadas (lat, lng), o ajusta el pin directamente en el mapa:
           </p>
 
           <div className="input-group">
             <label htmlFor="input-store-address" className="input-label">
-              Dirección exacta / Calle y altura
+              Dirección, Plus Code o coordenadas
             </label>
             <div className="input-wrapper">
               <Search className="input-icon" size={18} aria-hidden="true" />
@@ -381,7 +381,7 @@ export const ModalEditStoreLocation: React.FC<ModalEditStoreLocationProps> = ({
                 ref={inputRef}
                 type="text"
                 id="input-store-address"
-                placeholder="Ej: Av. 3 de Abril 1200, Corrientes"
+                placeholder="Ej: Av. 3 de Abril 1200, G5J9+8P Corrientes o -27.4692, -58.8306"
                 autoComplete="off"
                 value={addressInput}
                 onChange={(e) => setAddressInput(e.target.value)}
