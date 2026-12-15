@@ -2,21 +2,43 @@
    ESTILOS DE VISTA DE MAPA, RUTAS OSRM, VIAJES Y LEAFLET (MapView)
    ========================================================================== */
 
-/* Modo Panorámico Ampliado sin salto de padding ni desbordamiento en móvil */
+/* Modo Panorámico Pantalla Completa (aprovecha 100% del ancho y alto sin márgenes laterales) */
+@media (min-width: 640px) {
+  body:has(.container.map-panoramic-mode),
+  body:has(#panel-map.active) {
+    padding: 0 !important;
+  }
+}
+
 .container.map-panoramic-mode,
 .container:has(#panel-map.active) {
   width: 100% !important;
   max-width: 100% !important;
+  min-height: 100vh;
   padding: 0 !important;
-  margin: 0 auto;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-bottom: none !important;
+  box-shadow: none !important;
   transition: background-color 0.2s ease, border-color 0.2s ease !important;
 }
 
+.container.map-panoramic-mode .dashboard-grid,
+.container:has(#panel-map.active) .dashboard-grid {
+  padding: 10px 12px 12px !important;
+}
+
 @media (min-width: 900px) {
-  .container.map-panoramic-mode,
-  .container:has(#panel-map.active) {
-    max-width: min(98vw, 1920px) !important;
-    width: 100% !important;
+  .container.map-panoramic-mode header.executive-header,
+  .container:has(#panel-map.active) header.executive-header {
+    padding: 10px 18px;
+  }
+
+  .container.map-panoramic-mode .dashboard-grid,
+  .container:has(#panel-map.active) .dashboard-grid {
+    padding: 8px 10px 10px !important;
   }
 }
 
@@ -25,7 +47,7 @@
 .panel-map-layout:not([hidden]) {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   width: 100%;
   min-width: 0;
 }
@@ -35,25 +57,41 @@
   .view-panel.panel-map-layout.active,
   .panel-map-layout:not([hidden]) {
     display: grid !important;
-    grid-template-columns: 420px 1fr !important;
-    gap: 20px;
+    grid-template-columns: clamp(380px, 27vw, 460px) minmax(0, 1fr) !important;
+    gap: 12px;
     align-items: stretch;
-    min-height: calc(100vh - 180px);
+    height: calc(100vh - 126px);
+    min-height: 560px;
     width: 100%;
+  }
+
+  .panel-map-layout.is-sidebar-hidden,
+  .view-panel.panel-map-layout.active.is-sidebar-hidden,
+  .panel-map-layout.is-sidebar-hidden:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .panel-map-layout.is-sidebar-hidden .map-sidebar {
+    display: none;
   }
 }
 
 .map-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  max-height: calc(100vh - 180px);
+  gap: 12px;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding-right: 4px;
 }
 
 @media (max-width: 899.98px) {
   .map-sidebar {
+    height: auto;
     max-height: none;
     overflow-y: visible;
     padding-right: 0;
@@ -65,16 +103,16 @@
   flex-direction: column;
   width: 100%;
   min-width: 0;
+  min-height: 0;
   flex: 1;
   height: 100%;
-  min-height: calc(100vh - 180px);
   position: relative;
 }
 
 @media (max-width: 899.98px) {
   .map-main-wrapper {
-    min-height: 420px;
-    height: clamp(380px, 50vh, 520px);
+    min-height: 440px;
+    height: clamp(420px, 56vh, 580px);
     order: -1;
   }
 }
@@ -82,8 +120,8 @@
 .map-view-container {
   width: 100% !important;
   height: 100% !important;
-  min-height: 540px;
-  border-radius: 16px;
+  min-height: 520px;
+  border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
@@ -94,15 +132,52 @@
 
 @media (min-width: 900px) {
   .map-view-container {
-    min-height: calc(100vh - 190px);
+    min-height: 100%;
   }
 }
 
 @media (max-width: 899.98px) {
   .map-view-container {
-    min-height: 400px;
+    min-height: 420px;
     height: 100%;
   }
+}
+
+.btn-toggle-map-sidebar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 500;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+@media (min-width: 900px) {
+  .btn-toggle-map-sidebar {
+    display: inline-flex;
+  }
+}
+
+.btn-toggle-map-sidebar:hover {
+  background: var(--bg-surface-elevated);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.map-view-container.is-picking .btn-toggle-map-sidebar {
+  top: 68px;
 }
 
 /* Fallback de filtro oscuro si CARTO Dark Matter no estuviera disponible */
@@ -113,12 +188,13 @@
 .map-controls-card {
   background: var(--bg-body);
   border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 16px;
+  border-radius: 14px;
+  padding: 14px;
   margin-bottom: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
 .origin-input-row {
@@ -323,13 +399,14 @@
 /* Gestor de Viajes */
 .trips-card {
   background: var(--card-bg);
-  border-radius: 16px;
+  border-radius: 14px;
   border: 1px solid var(--border);
-  padding: 14px 16px;
+  padding: 14px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .trips-header {
@@ -502,13 +579,14 @@
 /* Itinerario y Tarjetas de Parada */
 .route-stops-card {
   background: var(--card-bg);
-  border-radius: 16px;
+  border-radius: 14px;
   border: 1px solid var(--border);
-  padding: 14px 16px;
+  padding: 14px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex-shrink: 0;
 }
 
 .route-stops-header {
@@ -573,16 +651,17 @@
 .route-stops-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-height: 460px;
-  overflow-y: auto;
-  padding-right: 4px;
+  gap: 8px;
+  flex-shrink: 0;
+  overflow: visible;
+  padding-right: 0;
 }
 
 .route-stop-card {
+  flex-shrink: 0;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
@@ -642,9 +721,22 @@
   cursor: grabbing;
 }
 
+.stop-checkbox-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .stop-checkbox-wrap input {
-  width: 16px;
-  height: 16px;
+  width: 16px !important;
+  height: 16px !important;
+  min-width: 16px !important;
+  min-height: 16px !important;
+  max-width: 16px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 0 0 16px !important;
   accent-color: var(--primary);
   cursor: pointer;
 }
@@ -740,6 +832,12 @@
   gap: 2px;
 }
 
+.stop-arrows-col .btn-order-arrow {
+  min-width: 26px;
+  min-height: 22px;
+  padding: 2px;
+}
+
 .stop-inline-items {
   border-top: 1px solid var(--border-subtle, var(--border));
   background: var(--card-bg);
@@ -750,6 +848,7 @@
 }
 
 .stop-inline-item-row {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -767,11 +866,16 @@
 }
 
 .stop-inline-item-row input[type="checkbox"] {
-  width: 15px;
-  height: 15px;
+  width: 15px !important;
+  height: 15px !important;
+  min-width: 15px !important;
+  min-height: 15px !important;
+  max-width: 15px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 0 0 15px !important;
   accent-color: var(--primary);
   cursor: pointer;
-  flex-shrink: 0;
 }
 
 .stop-inline-item-row.completed-inline-item {
@@ -1041,6 +1145,7 @@
   }
 
   .route-stop-card,
+  .btn-toggle-map-sidebar,
   .map-floating-btn,
   .map-floating-btn:hover,
   .map-floating-btn:active,

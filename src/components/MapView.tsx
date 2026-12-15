@@ -26,6 +26,8 @@ import {
   GripVertical,
   Route,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { ShoppingItem, RouteOrigin, Trip, TripsData } from '../types';
 import {
@@ -92,6 +94,7 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
   // Collapsed stop items state (expanded by default so details are visible)
   const [collapsedStopItems, setCollapsedStopItems] = useState<Record<string, boolean>>({});
   const [isItineraryCollapsed, setIsItineraryCollapsed] = useState<boolean>(false);
+  const [isSidebarHidden, setIsSidebarHidden] = useState<boolean>(false);
 
   // Inline Trip create / rename state
   const [tripEditMode, setTripEditMode] = useState<'create' | 'rename' | null>(null);
@@ -744,6 +747,23 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
     }
   };
 
+  // Recalcular dimensiones del lienzo Leaflet al ocultar/mostrar el panel lateral
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const recalc = () => {
+      const container = map.getContainer();
+      if (!container || !container.isConnected) return;
+      map.invalidateSize({ animate: false });
+    };
+    const rafId = requestAnimationFrame(recalc);
+    const tId = window.setTimeout(recalc, 80);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(tId);
+    };
+  }, [isSidebarHidden]);
+
   // Floating map controls
   const handleZoomIn = () => mapRef.current?.zoomIn(1, { animate: false });
   const handleZoomOut = () => mapRef.current?.zoomOut(1, { animate: false });
@@ -773,7 +793,9 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
   return (
     <section
       id="panel-map"
-      className="view-panel panel-map-layout active"
+      className={`view-panel panel-map-layout active ${
+        isSidebarHidden ? 'is-sidebar-hidden' : ''
+      }`}
       role="tabpanel"
       aria-labelledby="tab-map"
       tabIndex={0}
@@ -1328,6 +1350,29 @@ export const MapView: React.FC<MapViewProps> = React.memo(({
           role="region"
           aria-label="Mapa interactivo con la ruta de compras"
         >
+          {/* Botón flotante para alternar panel lateral y usar el mapa al 100% */}
+          <button
+            type="button"
+            id="btn-toggle-map-sidebar"
+            className="btn-toggle-map-sidebar"
+            aria-expanded={!isSidebarHidden}
+            aria-label={isSidebarHidden ? 'Mostrar panel lateral del itinerario' : 'Ocultar panel lateral para ver el mapa a pantalla completa'}
+            title={isSidebarHidden ? 'Mostrar panel lateral' : 'Ocultar panel lateral (mapa completo)'}
+            onClick={() => setIsSidebarHidden((prev) => !prev)}
+          >
+            {isSidebarHidden ? (
+              <>
+                <PanelLeftOpen size={15} aria-hidden="true" />
+                <span>Mostrar panel</span>
+              </>
+            ) : (
+              <>
+                <PanelLeftClose size={15} aria-hidden="true" />
+                <span>Ocultar panel</span>
+              </>
+            )}
+          </button>
+
           {/* Controles Flotantes de Zoom y Ajuste */}
           <div
             className="map-floating-controls"

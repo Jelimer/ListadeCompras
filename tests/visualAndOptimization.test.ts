@@ -868,6 +868,23 @@ describe('M1-M3: Verificación integral visual, WCAG AA, accesibilidad AST, segu
         `.route-stop-card.excluded .stop-badge-idx debe cumplir WCAG AA (>= 4.5:1), obtuvo ${excludedRatio.toFixed(2)}:1`
       );
 
+      // Regresión: evitar compresión vertical de paradas en Itinerario y asegurar pantalla completa en Ruta en Mapa
+      assert.match(
+        mapCss,
+        /\.route-stop-card\s*\{[\s\S]*?flex-shrink:\s*0;/,
+        '.route-stop-card debe declarar flex-shrink: 0 para evitar que Flexbox aplaste las tarjetas'
+      );
+      assert.match(
+        mapCss,
+        /\.route-stops-card\s*\{[\s\S]*?flex-shrink:\s*0;/,
+        '.route-stops-card debe declarar flex-shrink: 0 dentro de .map-sidebar'
+      );
+      assert.doesNotMatch(
+        mapCss,
+        /min\(\s*98vw\s*,\s*1920px\s*\)/,
+        'MapView.css no debe limitar el ancho a min(98vw, 1920px) en modo pantalla completa'
+      );
+
       const zeroPinMatch = mapCss.match(
         /\.map-pin-zero-pending\s*\{[\s\S]*?background:\s*(#[0-9a-fA-F]{3,6})\s*;/
       );
