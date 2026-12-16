@@ -270,6 +270,39 @@ export interface JsonBackupExtras {
   receipts?: PurchaseReceipt[];
   storeCoordinates?: Record<string, StoredStoreCoordinate>;
   locationOrder?: string[];
+  tripsData?: TripsData;
+  origin?: RouteOrigin;
+}
+
+export type CloudSyncStatus =
+  | 'disabled'
+  | 'idle'
+  | 'syncing'
+  | 'synced'
+  | 'offline'
+  | 'unconfigured'
+  | 'error';
+
+export interface CloudSyncConfig {
+  enabled: boolean;
+  syncKey: string;
+  lastSyncedRevision: number;
+  lastSyncedAt: number | null;
+  pendingPush: boolean;
+}
+
+export interface CloudSyncSnapshot {
+  version: 1;
+  revision: number;
+  updatedAt: number;
+  items: ShoppingItem[];
+  budget: number;
+  receipts: PurchaseReceipt[];
+  storeCoordinates: Record<string, StoredStoreCoordinate>;
+  locationOrder: string[];
+  tripsData?: TripsData;
+  origin?: RouteOrigin;
+  tombstones: Record<string, number>;
 }
 
 export type UndoAction =

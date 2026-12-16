@@ -7,6 +7,7 @@ import {
   ALLOWED_RECEIPT_MIME_TYPES,
   AllowedReceiptMimeType,
 } from './api/parse-receipt';
+import { handleSyncApiRequest, isCloudSyncConfigured } from './api/sync';
 
 // Carga automática de .env en Node 20.6+ / 22+
 if (typeof process.loadEnvFile === 'function') {
@@ -53,7 +54,30 @@ export async function createApp(options?: {
       uptime: process.uptime(),
       timestamp: Date.now(),
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      syncConfigured: isCloudSyncConfigured(),
     });
+  });
+
+  // Cloud Sync endpoint (Upstash Redis / Vercel Storage)
+  app.get('/api/sync', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const result = await handleSyncApiRequest({
+      method: 'GET',
+      headers: req.headers as Record<string, string | string[] | undefined>,
+      query: req.query as Record<string, string | string[] | undefined>,
+    });
+    res.status(result.status).json(result.body);
+  });
+
+  app.put('/api/sync', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const result = await handleSyncApiRequest({
+      method: 'PUT',
+      headers: req.headers as Record<string, string | string[] | undefined>,
+      query: req.query as Record<string, string | string[] | undefined>,
+      body: req.body,
+    });
+    res.status(result.status).json(result.body);
   });
 
   // Server-side Gemini Vision receipt extraction endpoint

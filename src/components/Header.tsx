@@ -1,6 +1,19 @@
 import React from 'react';
-import { Share2, Printer, Download, Upload, Moon, Sun, Receipt, Layers } from 'lucide-react';
+import {
+  Share2,
+  Printer,
+  Download,
+  Upload,
+  Moon,
+  Sun,
+  Receipt,
+  Layers,
+  Cloud,
+  CloudOff,
+  RefreshCw,
+} from 'lucide-react';
 import { formatMoney } from '../utils/formatters';
+import { CloudSyncStatus } from '../types';
 
 interface HeaderProps {
   isOnline: boolean;
@@ -17,6 +30,9 @@ interface HeaderProps {
   onExport: () => void;
   onImportClick: () => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  cloudSyncStatus?: CloudSyncStatus;
+  cloudSyncEnabled?: boolean;
+  onOpenCloudSync?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = React.memo(({
@@ -34,7 +50,48 @@ export const Header: React.FC<HeaderProps> = React.memo(({
   onExport,
   onImportClick,
   onFileChange,
+  cloudSyncStatus = 'disabled',
+  cloudSyncEnabled = false,
+  onOpenCloudSync,
 }) => {
+  const syncBtnClass =
+    cloudSyncStatus === 'synced'
+      ? 'is-synced'
+      : cloudSyncStatus === 'syncing'
+      ? 'is-syncing'
+      : cloudSyncStatus === 'offline' || cloudSyncStatus === 'unconfigured'
+      ? 'is-warn'
+      : cloudSyncStatus === 'error'
+      ? 'is-error'
+      : '';
+
+  const syncBtnLabel =
+    cloudSyncStatus === 'syncing'
+      ? 'Sincronizando...'
+      : cloudSyncStatus === 'synced'
+      ? 'En la nube'
+      : cloudSyncStatus === 'offline'
+      ? 'Pendiente'
+      : cloudSyncStatus === 'unconfigured'
+      ? 'Configurar nube'
+      : cloudSyncStatus === 'error'
+      ? 'Error nube'
+      : cloudSyncEnabled
+      ? 'En la nube'
+      : 'Sincronizar';
+
+  const syncBtnTitle =
+    cloudSyncStatus === 'synced'
+      ? 'Lista sincronizada en la nube (PC y celular). Clic para ver estado o clave.'
+      : cloudSyncStatus === 'syncing'
+      ? 'Sincronizando cambios con la nube...'
+      : cloudSyncStatus === 'offline'
+      ? 'Sin conexión: los cambios se subirán automáticamente al volver la señal.'
+      : cloudSyncStatus === 'unconfigured'
+      ? 'Falta conectar Upstash Redis en Vercel. Clic para ver la guía rápida.'
+      : cloudSyncStatus === 'error'
+      ? 'Error al sincronizar con la nube. Clic para reintentar o revisar la clave.'
+      : 'Sincronizar tu lista entre PC y celular mediante la nube';
   return (
     <header role="banner" className="executive-header">
       <div className="brand">
@@ -83,6 +140,27 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       </div>
 
       <div className="header-actions">
+        {onOpenCloudSync && (
+          <button
+            id="cloudSyncButton"
+            className={`btn-cloud-sync-header ${syncBtnClass}`}
+            type="button"
+            aria-label={syncBtnTitle}
+            title={syncBtnTitle}
+            onClick={onOpenCloudSync}
+          >
+            {cloudSyncStatus === 'syncing' ? (
+              <RefreshCw size={15} className="spin" aria-hidden="true" />
+            ) : cloudSyncStatus === 'offline' || cloudSyncStatus === 'unconfigured' ? (
+              <CloudOff size={15} aria-hidden="true" />
+            ) : (
+              <Cloud size={15} aria-hidden="true" />
+            )}
+            <span className="cloud-sync-header-label">{syncBtnLabel}</span>
+            {cloudSyncEnabled && <span className="cloud-sync-status-dot" aria-hidden="true" />}
+          </button>
+        )}
+
         <button
           id="scanReceiptButton"
           className="btn-scan-ticket-header"

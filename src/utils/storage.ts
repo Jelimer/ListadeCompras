@@ -711,3 +711,15 @@ export function saveStoredListSortOrder(order: 'newest' | 'oldest' | 'manual'): 
   safeSet(STORAGE_KEYS.LIST_SORT_ORDER, order);
 }
 
+export function hasStoredCloudSyncEnabled(): boolean {
+  const raw = safeGet('shopping_cloud_sync_config');
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed?.enabled && typeof parsed?.syncKey === 'string' && parsed.syncKey.trim().length >= 4);
+  } catch {
+    return false;
+  }
+}
+
+

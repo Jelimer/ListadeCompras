@@ -3,6 +3,8 @@ import {
   JsonBackupExtras,
   PurchaseReceipt,
   StoredStoreCoordinate,
+  TripsData,
+  RouteOrigin,
 } from '../types';
 import {
   ensureSequentialSkus,
@@ -34,6 +36,7 @@ export function exportJSON(
       completed: Boolean(it.completed),
       timestamp: Number(it.timestamp || Date.now()),
       ...(it.updatedAt ? { updatedAt: Number(it.updatedAt) } : {}),
+      ...(it.plannedDate ? { plannedDate: it.plannedDate } : {}),
       ...(it.lastPurchasedDate ? { lastPurchasedDate: it.lastPurchasedDate } : {}),
       ...(it.receiptId ? { receiptId: it.receiptId } : {}),
       ...(Array.isArray(it.purchaseHistory) && it.purchaseHistory.length > 0
@@ -55,6 +58,12 @@ export function exportJSON(
   }
   if (extras?.locationOrder !== undefined) {
     payload.locationOrder = extras.locationOrder;
+  }
+  if (extras?.tripsData !== undefined) {
+    payload.tripsData = extras.tripsData;
+  }
+  if (extras?.origin !== undefined) {
+    payload.origin = extras.origin;
   }
 
   return JSON.stringify(payload, null, 2);
@@ -189,6 +198,46 @@ function sanitizeImportedLocationOrder(rawOrder: unknown): string[] | undefined 
   return clean;
 }
 
+function sanitizeImportedTripsData(raw: unknown): TripsData | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.trips) || obj.trips.length === 0) return undefined;
+  const cleanTrips = obj.trips
+    .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object' && !Array.isArray(t)))
+    .map((t, idx) => ({
+      id: String(t.id || `trip_${idx + 1}`),
+      name: String(t.name || `Viaje ${idx + 1}`),
+      includedStores: Array.isArray(t.includedStores)
+        ? t.includedStores.map((s) => String(s))
+        : null,
+      customOrder: Array.isArray(t.customOrder) ? t.customOrder.map((s) => String(s)) : null,
+    }));
+  if (cleanTrips.length === 0) return undefined;
+  const activeTripId =
+    typeof obj.activeTripId === 'string' && cleanTrips.some((t) => t.id === obj.activeTripId)
+      ? obj.activeTripId
+      : cleanTrips[0].id;
+  return { activeTripId, trips: cleanTrips };
+}
+
+function sanitizeImportedOrigin(raw: unknown): RouteOrigin | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const lat = Number(obj.lat);
+  const lng = Number(obj.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return undefined;
+  }
+  return {
+    lat,
+    lng,
+    address: typeof obj.address === 'string' && obj.address.trim() ? obj.address.trim() : 'Punto de partida',
+    type: obj.type === 'gps' || obj.type === 'manual' || obj.type === 'default' ? obj.type : 'manual',
+    accuracy: typeof obj.accuracy === 'number' && Number.isFinite(obj.accuracy) ? obj.accuracy : null,
+    updatedAt: Number(obj.updatedAt) || Date.now(),
+  };
+}
+
 export function importJSON(jsonString: string): {
   success: boolean;
   budget: number;
@@ -197,6 +246,8 @@ export function importJSON(jsonString: string): {
   receipts?: PurchaseReceipt[];
   storeCoordinates?: Record<string, StoredStoreCoordinate>;
   locationOrder?: string[];
+  tripsData?: TripsData;
+  origin?: RouteOrigin;
 } {
   try {
     const data = JSON.parse(jsonString);
@@ -249,6 +300,16 @@ export function importJSON(jsonString: string): {
         ? sanitizeImportedLocationOrder(data.locationOrder)
         : undefined;
 
+    const tripsData =
+      Object.prototype.hasOwnProperty.call(data, 'tripsData') && data.tripsData !== undefined
+        ? sanitizeImportedTripsData(data.tripsData)
+        : undefined;
+
+    const origin =
+      Object.prototype.hasOwnProperty.call(data, 'origin') && data.origin !== undefined
+        ? sanitizeImportedOrigin(data.origin)
+        : undefined;
+
     const rawBudget = Number(data.budget);
     const budget = Number.isFinite(rawBudget) && rawBudget > 0 ? rawBudget : 0;
 
@@ -259,6 +320,8 @@ export function importJSON(jsonString: string): {
       ...(receipts !== undefined ? { receipts } : {}),
       ...(storeCoordinates !== undefined ? { storeCoordinates } : {}),
       ...(locationOrder !== undefined ? { locationOrder } : {}),
+      ...(tripsData !== undefined ? { tripsData } : {}),
+      ...(origin !== undefined ? { origin } : {}),
     };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);

@@ -17,6 +17,8 @@ import {
   PurchaseReceipt,
   ReceiptLineItem,
   PurchaseHistoryEntry,
+  CloudSyncSnapshot,
+  CloudSyncStatus,
 } from './types';
 import {
   loadStoredItems,
@@ -33,7 +35,9 @@ import {
   saveStoredCollapsedGroups,
   loadStoredOrigin,
   loadStoredOrigin as refreshOrigin,
+  saveStoredOrigin,
   loadStoredTripsData,
+  saveStoredTripsData,
   saveStoreCoordinate,
   removeStoreCoordinate,
   loadStoredCoordinates,
@@ -46,6 +50,7 @@ import {
   saveStoredReceipts,
   formatSkuCode,
   replaceStoredCoordinates,
+  hasStoredCloudSyncEnabled,
 } from './utils/storage';
 import { isPendingLocationName, normalizeLocKey } from './utils/locations';
 import { calculateMetrics } from './utils/analytics';
@@ -83,6 +88,9 @@ const ReplenishModal = React.lazy(() =>
 );
 const PriceHistoryModal = React.lazy(() =>
   import('./components/PriceHistoryModal').then((m) => ({ default: m.PriceHistoryModal }))
+);
+const CloudSyncController = React.lazy(() =>
+  import('./components/CloudSyncController').then((m) => ({ default: m.CloudSyncController }))
 );
 
 const ViewFallback: React.FC = () => (
@@ -130,10 +138,10 @@ export const App: React.FC = () => {
     itemsRef.current = items;
   }, [items]);
 
+  const isApplyingRemoteRef = useRef(false);
+
   const applyItemsUpdate = useCallback(
-    (
-      updater: (prev: ShoppingItem[]) => ShoppingItem[]
-    ): { prev: ShoppingItem[]; next: ShoppingItem[] } => {
+    (updater: (prev: ShoppingItem[]) => ShoppingItem[]): { prev: ShoppingItem[]; next: ShoppingItem[] } => {
       const prev = itemsRef.current;
       const next = updater(prev);
       if (next !== prev) {
@@ -164,6 +172,19 @@ export const App: React.FC = () => {
   const [receipts, setReceipts] = useState<PurchaseReceipt[]>(() => loadStoredReceipts());
   const receiptsRef = useRef<PurchaseReceipt[]>(receipts);
   receiptsRef.current = receipts;
+
+  // Estado ligero de Cloud Sync (el controlador completo se carga en chunk diferido)
+  const [cloudSyncEnabled, setCloudSyncEnabled] = useState<boolean>(() =>
+    hasStoredCloudSyncEnabled()
+  );
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() =>
+    hasStoredCloudSyncEnabled()
+      ? typeof navigator !== 'undefined' && !navigator.onLine
+        ? 'offline'
+        : 'idle'
+      : 'disabled'
+  );
+  const [isCloudSyncOpen, setIsCloudSyncOpen] = useState(false);
 
   // Network Online Status
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -283,6 +304,49 @@ export const App: React.FC = () => {
     const timer = setTimeout(() => setImportFeedback(null), 5000);
     return () => clearTimeout(timer);
   }, [importFeedback]);
+
+  const handleSyncMetaChange = useCallback((nextStatus: CloudSyncStatus, nextEnabled: boolean) => {
+    setCloudSyncStatus(nextStatus);
+    setCloudSyncEnabled(nextEnabled);
+  }, []);
+
+  const applyCloudSnapshotLocally = useCallback((snapshot: CloudSyncSnapshot) => {
+    isApplyingRemoteRef.current = true;
+    try {
+      const cleanItems = ensureSequentialSkus(snapshot.items || []);
+      itemsRef.current = cleanItems;
+      setItems(cleanItems);
+      saveStoredItems(cleanItems);
+
+      budgetRef.current = snapshot.budget;
+      setBudget(snapshot.budget);
+      saveStoredBudget(snapshot.budget);
+
+      receiptsRef.current = snapshot.receipts;
+      setReceipts(snapshot.receipts);
+      saveStoredReceipts(snapshot.receipts);
+
+      locationOrderRef.current = snapshot.locationOrder;
+      setLocationOrder(snapshot.locationOrder);
+      saveStoredLocationOrder(snapshot.locationOrder);
+
+      replaceStoredCoordinates(snapshot.storeCoordinates || {});
+      setCoordsRevision((c) => c + 1);
+
+      if (snapshot.tripsData) {
+        setTripsData(snapshot.tripsData);
+        saveStoredTripsData(snapshot.tripsData);
+      }
+      if (snapshot.origin) {
+        setOrigin(snapshot.origin);
+        saveStoredOrigin(snapshot.origin);
+      }
+    } finally {
+      window.setTimeout(() => {
+        isApplyingRemoteRef.current = false;
+      }, 60);
+    }
+  }, []);
 
   // Financial Metrics & Pending Count
   const metrics = useMemo(() => calculateMetrics(items, budget), [items, budget]);
@@ -1050,6 +1114,14 @@ export const App: React.FC = () => {
                 replaceStoredCoordinates(res.storeCoordinates);
                 setCoordsRevision((c) => c + 1);
               }
+              if (res.tripsData !== undefined) {
+                setTripsData(res.tripsData);
+                saveStoredTripsData(res.tripsData);
+              }
+              if (res.origin !== undefined) {
+                setOrigin(res.origin);
+                saveStoredOrigin(res.origin);
+              }
 
               setImportFeedback({
                 type: 'success',
@@ -1101,6 +1173,14 @@ export const App: React.FC = () => {
 
   const handleCloseReceiptScanner = useCallback(() => {
     setIsReceiptScannerOpen(false);
+  }, []);
+
+  const handleOpenCloudSync = useCallback(() => {
+    setIsCloudSyncOpen(true);
+  }, []);
+
+  const handleCloseCloudSync = useCallback(() => {
+    setIsCloudSyncOpen(false);
   }, []);
 
   const handleOpenShare = useCallback(() => {
@@ -1407,6 +1487,9 @@ export const App: React.FC = () => {
           onExport={handleOpenExport}
           onImportClick={handleImportClick}
           onFileChange={handleFileChange}
+          cloudSyncStatus={cloudSyncStatus}
+          cloudSyncEnabled={cloudSyncEnabled}
+          onOpenCloudSync={handleOpenCloudSync}
         />
 
         {/* Main Tabs */}
@@ -1591,6 +1674,36 @@ export const App: React.FC = () => {
               receipts={receipts}
               locationOrder={locationOrder}
               storeCoordinates={exportStoreCoordinates}
+              tripsData={tripsData}
+              origin={origin}
+            />
+          </Suspense>
+        </ViewErrorBoundary>
+      )}
+
+      {(isCloudSyncOpen || cloudSyncEnabled) && (
+        <ViewErrorBoundary
+          sectionName="Sincronización en la Nube"
+          onBackToList={() => {
+            setIsCloudSyncOpen(false);
+            setCurrentView('list');
+          }}
+        >
+          <Suspense fallback={null}>
+            <CloudSyncController
+              isOpen={isCloudSyncOpen}
+              onClose={handleCloseCloudSync}
+              isOnline={isOnline}
+              items={items}
+              budget={budget}
+              receipts={receipts}
+              locationOrder={locationOrder}
+              tripsData={tripsData}
+              origin={origin}
+              coordsRevision={coordsRevision}
+              isApplyingRemoteRef={isApplyingRemoteRef}
+              onApplySnapshot={applyCloudSnapshotLocally}
+              onSyncMetaChange={handleSyncMetaChange}
             />
           </Suspense>
         </ViewErrorBoundary>
